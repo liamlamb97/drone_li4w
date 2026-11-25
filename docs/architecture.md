@@ -3,7 +3,7 @@ tags: [drone_li4w, arch]
 ---
 # Kiến trúc: mô phỏng v2 (3S, trễ ESC, lực cản, giữ vị trí)
 
-Ngày: 2026-11-25. Trạng thái: **thiết kế** (vòng 3 của Cổng 2: đã sửa F12, F14–F18; F13 chờ người dùng). Nhánh `bs/sim-v2`, đối chiếu code ở commit `7daf561`.
+Ngày: 2026-11-25. Trạng thái: **thiết kế** (vòng 3 của Cổng 2: đã sửa F12–F18; F13 theo quyết định của người dùng ở goal §7). Nhánh `bs/sim-v2`, đối chiếu code ở commit `7daf561`.
 
 Đáp ứng: [[TC1]] [[TC2]] [[TC3]] [[TC4]] [[TC5]] [[TC6]] [[TC7]] [[TC8]] [[TC9]] [[RB1]] [[RB2]] [[RB3]] [[RB4]] [[RB5]] [[RB6]] [[AT1]] [[AT2]] [[AT3]] [[AT4]]
 
@@ -17,9 +17,10 @@ Coder chỉ cần đọc file này và `docs/goal.md`. Mọi chữ ký dưới �
 
 Nền là **ứng viên A**. Thêm các khối B đã chỉ định (G1–G7, G8–G10), và sửa đủ F1–F11 của bản chấm.
 
-Lõi (`src/core/`, thuần C++17, không gz) có thêm 3 khối nhỏ:
+Lõi (`src/core/`, thuần C++17, không gz) có thêm 4 khối nhỏ:
 - `NavEstimator`: lọc bù bậc 2 mỗi trục ngang (vận tốc, bias accel), vị trí = ∫v. Có thêm **phương sai vận tốc `P_v`**, nên cổng loại mẫu là **NIS** theo phương sai. Có `flow_min_updates` và **khoá khi gặp rác** (G4, F5).
 - `PositionController`: P vị trí → PI vận tốc → gia tốc đặt → roll/pitch đặt, với ba pha Move / Brake / Hold.
+- `SetpointBlender`: chuyển góc đặt mượt khi đổi chế độ, theo hai điều kiện "giật" người dùng chốt (TC9, F13).
 - `thrust_to_rpm()`: đường đổi lực đẩy → RPM duy nhất. `SafetyGate` gọi nó và đặt kết quả vào `SafeCommand::rpm()` (G9, RB5).
 
 Chế độ `FlightMode {Angle, PosHold}` là trạng thái con của FLYING trong `FlightStateMachine`. Rời FLYING thì về Angle (G6).
@@ -101,7 +102,8 @@ Phía mô phỏng giữ vật lý thật. Không chỉnh số vật lý để v�
 | v̂, p̂, b̂, `P_v`, `accepted_`, `gate_run_`, `locked_`, lịch sử gyro | `NavEstimator` (thành viên của `FlightLoop`) | `FlightLoop`, qua `estimate()` |
 | `mode_`, `btn_prev_`, `mode_event_` | `FlightStateMachine` | `FlightLoop`, `main_sim` (in lý do) |
 | `p_sp`, `I`, pha | `PositionController` (thành viên của `FlightLoop`) | `FlightLoop` |
-| `blend_until_`, `last_roll_sp_`, `last_pitch_sp_` | `FlightLoop` | — |
+| `last_roll_sp_`, `last_pitch_sp_` | `FlightLoop` | `SetpointBlender::start` |
+| `t_sw_`, `sp0_`, `quiet_`, `active_` | `SetpointBlender` (thành viên của `FlightLoop`) | `FlightLoop` |
 | Bộ cộng dồn flow, phần dư lượng tử, hàng đợi trễ, RNG | `FlowSim` (thành viên của `GzWorld`) | `GzWorld::poll_flow` |
 | `Truth`, tem `odom_t_`, `js_t_`, `truth_lag_` | `GzWorld` | `main_sim` → `Logger` (**không** vào lõi) |
 | Lực cản thân | plugin `BodyDrag` (không có trạng thái ngoài cấu hình) | Gazebo |
@@ -407,9 +409,45 @@ class PositionController {
   explicit PositionController(const Params& p);
   // Vào PosHold (chỉ trong FLYING): I = gia tốc ứng với góc đặt vừa gửi (bumpless), pha = Brake.
   void reset(const NavEstimate& nav, double yaw, double roll_now, double pitch_now);
-  PosCtlOut update(const PilotCmd& pilot, const NavEstimate& nav, double yaw, double dt);
+  // freeze_i: true khi chu kỳ trước SetpointBlender đã cắt góc đặt (không tích I, chống windup).
+  PosCtlOut update(const PilotCmd& pilot, const NavEstimate& nav, double yaw, double dt, bool freeze_i);
 };
 ```
+
+### 2.9b `SetpointBlender` (`src/core/setpoint_blender.{hpp,cpp}`), chủ sở hữu `FlightLoop` (TC9, F13)
+
+Chuyển góc đặt mượt khi đổi chế độ, đáp ứng đúng hai điều kiện người dùng chốt (goal §7). Mọi phép tính trên **vector** (roll, pitch) [rad]:
+
+```cpp
+class SetpointBlender {
+ public:
+  explicit SetpointBlender(const Params& p);
+  // Gọi ở chu kỳ mode đổi (mọi chiều, kể cả FlowLost/FlowLocked). last_*: góc đặt đã gửi chu kỳ trước.
+  // centred: cần phải ở giữa (stick_fwd == stick_right == 0 sau deadband).
+  void start(double t, double last_roll, double last_pitch, bool centred);
+  // Mỗi chu kỳ FLYING khi active(). (roll, pitch) vào: góc chế độ mới đòi (đã limit_tilt); ra: góc gửi đi.
+  // centred_now = false thì bỏ dải yên ngay (phi công đã chạm cần). limited = đầu ra khác đầu vào.
+  void apply(double t, double dt, bool centred_now, double& roll, double& pitch, bool& limited);
+  bool active() const;
+  void cancel();   // rời FLYING
+};
+```
+
+```text
+start:  sp0 = (last_roll, last_pitch);  t_sw = t;  quiet = centred;  active = true;  sp = sp0
+apply:  target = (roll, pitch)
+        quiet = quiet && centred_now && (t − t_sw < mode_quiet_s)
+        nếu quiet:  target = sp0 + clamp_norm(target − sp0, mode_quiet_band_deg)            (điều kiện 1)
+        sp = sp + clamp_norm(target − sp, tilt_slew_deg_s·dt)                               (điều kiện 2)
+        active = quiet || |(roll, pitch) − sp| > blend_done_deg
+        ra: sp
+```
+
+- **Điều kiện 1** (R1 khi cần ở giữa, nghiêng thay đổi ≤ 5° trong 1 s): suốt `mode_quiet_s` = 1.0 s, góc đặt nằm trong hình tròn bán kính `mode_quiet_band_deg` = 3.5° quanh `sp0`. Còn 1.5° cho sai số bám và vọt của vòng góc. Ví dụ: bấm R1 khi đang trôi 1 m/s thì Brake chỉ được nghiêng tối đa 3.5° (khoảng 0.6 m/s²) trong 1 s đầu, rồi mới phanh mạnh hơn, vẫn qua bộ giới hạn tốc độ.
+- **Điều kiện 2** (R1 khi đang gạt cần, góc đặt không nhảy quá 5° trong bất kỳ 0.1 s nào): mỗi chu kỳ, độ lớn thay đổi ≤ 30°/s·dt, tức ≤ 3° trong 0.1 s. Bộ hãm chỉ tắt khi đã bám kịp (lệch ≤ `blend_done_deg` = 0.5°), nên không có bước nhảy lúc tắt. Xấu nhất 3.5° trong 0.1 s < 5°. Không có giới hạn thời gian, nên tổng thay đổi lớn vẫn đi mượt tới đích.
+- **AT2 giữ nguyên.** `target` và `sp` đều nằm trong nón 30°, và mọi bước là tổ hợp lồi giữa hai điểm trong nón, nên đầu ra luôn trong nón. `limit_tilt` lần cuối vẫn chạy sau đó (không có tác dụng, nên không tạo bước nhảy).
+- **Chống windup.** Khi `limited`, chu kỳ sau `PositionController::update(..., freeze_i = true)` không tích I.
+- Mất flow (FlowLost/FlowLocked) cũng đi qua bộ này. Phi công vẫn lái được: góc đặt bám cần ở 30°/s.
 
 ### 2.10 `PilotMapper` (vẫn `const`, không có trạng thái)
 
@@ -448,7 +486,7 @@ KILL và FAULT return sớm, nên lý do an toàn không bị luật chế độ
 
 ```text
 ctor thêm FlowSource& flow; thành viên: NavEstimator nav_est_, PositionController pos_ctl_,
-         FlightMode prev_mode_, double blend_until_, last_roll_sp_, last_pitch_sp_.
+         SetpointBlender blender_, FlightMode prev_mode_, double last_roll_sp_, last_pitch_sp_, bool sp_limited_.
 1. IMU hợp lệ: ...; alt_est_.predict(...); nav_est_.predict(est.q, accel, est.rates, sample->t, dt)
 3. sau range: if (auto f = flow_.poll_flow()) { r.flow = *f; r.flow_new = true;
                                                r.flow_rej = nav_est_.correct(*f, est.q, r.alt,
@@ -458,9 +496,13 @@ ctor thêm FlowSource& flow; thành viên: NavEstimator nav_est_, PositionContro
               state = fsm_.update(in); r.mode = fsm_.mode(); r.mode_event = fsm_.mode_event();
               DISARMED → ARMED: nav_est_.reset()
               mode đổi sang PosHold (đang FLYING): pos_ctl_.reset(r.nav, yaw, last_roll_sp_, last_pitch_sp_)
-              mode đổi (mọi chiều): blend_until_ = r.t + mode_blend_s
+              mode đổi (mọi chiều, đang FLYING): blender_.start(r.t, last_roll_sp_, last_pitch_sp_, centred)
+              rời FLYING: blender_.cancel()
 4. FLYING:  (roll_sp, pitch_sp) = mode == PosHold ? pos_ctl_.update(...) : (pilot.roll_sp, pilot.pitch_sp)
-            nếu r.t < blend_until_: mỗi trục |sp − last_sp| ≤ tilt_slew_deg_s·dt
+            (PosHold gọi pos_ctl_.update(..., freeze_i = sp_limited_))
+            limit_tilt(roll_sp, pitch_sp, max_tilt_sp_deg)
+            nếu blender_.active(): blender_.apply(r.t, dt, centred, roll_sp, pitch_sp, sp_limited_)  // §2.9b
+            ngược lại sp_limited_ = false
             limit_tilt(roll_sp, pitch_sp, max_tilt_sp_deg)            // AT2: lần kẹp cuối, mọi chế độ
             r.roll_sp_cmd, r.pitch_sp_cmd = …; last_*_sp_ = …
    LANDING: (0, 0) như cũ; last_*_sp_ = 0
@@ -475,7 +517,7 @@ ctor thêm FlowSource& flow; thành viên: NavEstimator nav_est_, PositionContro
 
 Logger **thêm cột vào cuối** (DictReader của bộ chấm đọc theo tên, nên kịch bản cũ không vỡ):
 
-`mode,mode_event,flow_new,flow_rej,flow_x,flow_y,flow_q,nav_valid,nav_locked,sigma_v,nis,px,py,vx,vy,bx,by,vmx,vmy,pos_phase,px_sp,py_sp,vx_sp,vy_sp,ax_sp,ay_sp,roll_sp_cmd,pitch_sp_cmd,true_x,true_y,true_z,true_vx,true_vy,true_vz,true_wx,true_wy,true_wz,rpm_cmd0,rpm_cmd1,rpm_cmd2,rpm_cmd3,rpm_true0,rpm_true1,rpm_true2,rpm_true3,flow_rx_true,flow_ry_true,truth_lag`
+`mode,mode_event,flow_new,flow_rej,flow_x,flow_y,flow_q,nav_valid,nav_locked,sigma_v,nis,px,py,vx,vy,bx,by,vmx,vmy,pos_phase,px_sp,py_sp,vx_sp,vy_sp,ax_sp,ay_sp,roll_sp_cmd,pitch_sp_cmd,blend_active,true_x,true_y,true_z,true_vx,true_vy,true_vz,true_wx,true_wy,true_wz,rpm_cmd0,rpm_cmd1,rpm_cmd2,rpm_cmd3,rpm_true0,rpm_true1,rpm_true2,rpm_true3,flow_rx_true,flow_ry_true,truth_lag`
 
 Thêm khoảng 48 cột. Dòng log dài gần gấp đôi. Nếu `dropped` > 0 thì tăng `kCapacity` (rủi ro R7).
 
@@ -571,8 +613,8 @@ flowchart TD
   G --> H["PilotMapper → PilotCmd<br/>+stick_fwd, stick_right, R1"]
   H --> I["FSM.update<br/>KILL &gt; FAULT &gt; trạng thái &gt; chế độ"]
   I --> J{"Đổi chế độ?"}
-  J -- "sang PosHold" --> K["PosCtl.reset bumpless<br/>blend_until = t + 0.5 s"]
-  J -- "sang Angle" --> K2["blend_until = t + 0.5 s"]
+  J -- "sang PosHold" --> K["PosCtl.reset bumpless<br/>Blender.start(sp cũ, cần ở giữa?)"]
+  J -- "sang Angle" --> K2["Blender.start(sp cũ, cần ở giữa?)"]
   J -- "không" --> L{"Trạng thái?"}
   K --> L
   K2 --> L
@@ -580,7 +622,7 @@ flowchart TD
   L -- "FLYING, Angle" --> N["Góc đặt = cần phải x 30°"]
   L -- "LANDING" --> O["Góc đặt = 0"]
   L -- "khác" --> R
-  M --> P["Nếu t &lt; blend_until: |Δ góc đặt| &lt;= 30°/s·dt<br/>limit_tilt &lt;= 30° (AT2)"]
+  M --> P["limit_tilt &lt;= 30° (AT2)<br/>Blender: dải yên 3.5° trong 1 s nếu cần ở giữa<br/>|Δ góc đặt| &lt;= 30°/s·dt tới khi bám kịp"]
   N --> P
   O --> Q
   P --> Q["AltCtl → collective<br/>AttCtl → RateCtl → Mixer"]
@@ -818,7 +860,7 @@ ARMED (t = idle_thrust = 0.05): 1856 vòng/phút > motor_rpm_min
 | Flow rác chất lượng cao (trượt NIS liên tiếp `flow_lockout_n` mẫu) | `locked = true` tới lần arm sau, PosHold → Giữ góc, `FlowLocked` | NavEstimator, FSM | hạ cấp | Mới (AT3, G4) |
 | Bấm R1 khi nav không hợp lệ hoặc đang khoá | Từ chối, `RefusedNoFlow`, ghi lý do | FSM | chặn | Mới |
 | Rời FLYING (LANDING, ARMED, FAULT, DISARMED) | Chế độ = Giữ góc, `LeftFlying`. LANDING → FLYING ở Giữ góc | FSM | hạ cấp | Mới (G6) |
-| Đổi chế độ | Tích phân bumpless + giới hạn đổi góc 30°/s trong 0.5 s | PositionController, FlightLoop | làm mượt | Mới (TC9) |
+| Đổi chế độ (R1, FlowLost, FlowLocked) | Tích phân bumpless. Cần ở giữa: góc đặt trong ±3.5° quanh góc cũ suốt 1 s. Mọi trường hợp: \|Δ góc đặt\| ≤ 30°/s tới khi bám kịp. Vẫn trong nón 30° | PositionController, SetpointBlender | làm mượt | Mới (TC9, F13) |
 | Mất IMU 20 ms, mẫu sai 3 lần, trễ vòng 5 lần, nghiêng > 60° trong 0.1 s | FAULT, motor = 0 | như cũ | cắt | Không đổi (AT4) |
 | Mất tay cầm > 0.5 s | LANDING giữ thăng bằng, bỏ qua chế độ (đã về Giữ góc) | như cũ | hạ | Không đổi (AT4) |
 | Mất độ cao > 0.3 s | LANDING hở vòng. Flow bỏ vì `NoAlt`, nên chế độ đã về Giữ góc | như cũ + NavEstimator | hạ | Không đổi (AT4) |
@@ -868,8 +910,10 @@ Nguồn gốc chỉ có 3 nhãn: `[chon]` chọn theo thiết kế, `[uoc_luong]
 | `acc_max_xy` | 4.9 | m/s² | [chon] | 26.5°, nhỏ hơn 30° |
 | `brake_done_m_s` | 0.2 | m/s | [chon] | TC6 |
 | `brake_max_s` | 3.0 | s | [chon] | |
-| `mode_blend_s` | 0.5 | s | [chon] | TC9 |
-| `tilt_slew_deg_s` | 30 | °/s | [chon] | TC9 (giá trị có thể đổi theo quyết định F13) |
+| `mode_quiet_s` | 1.0 | s | [chon] | TC9 điều kiện 1 (goal §7: 1 s) |
+| `mode_quiet_band_deg` | 3.5 | ° | [chon] | TC9 điều kiện 1: chừa 1.5° cho sai số bám trong 5° |
+| `blend_done_deg` | 0.5 | ° | [chon] | bộ hãm tắt khi đã bám kịp; bước nhảy lúc tắt ≤ 0.5° |
+| `tilt_slew_deg_s` | 30 | °/s | [chon] | TC9 điều kiện 2: 3° trong 0.1 s (goal ≤ 50°/s, ≤ 5° mỗi 0.1 s) |
 | `max_tilt_sp_deg` | 30 | ° | [chon] | có sẵn, AT2 |
 | PID tốc độ quay, `att_kp`, `vz_kp` | như cũ, chỉnh nếu cần | | [chua_biet] | trễ ESC và khối lượng mới (TC8 cho phép chỉnh tham số, R4) |
 
@@ -929,15 +973,13 @@ Lấy từ cột `rpm_true0..3`, theo từng motor và từng bước (lên lúc
 - Bộ chấm in thêm `|v_true(t_sw)|`. Quãng phanh `v₀·0.75 s` tính vào 0.3 m.
 - Ngân sách ước tính: nhiễu 0.03 + bias flow 0.10 + phanh (v₀ ≤ 0.1 m/s nên ≤ 0.08) + sai số bám Hold khoảng 0.05, tổng khoảng 0.26 m. Còn sát ngưỡng, xem R5.
 
-### 7.3 TC9: "không giật góc quá 5°" — ⏸ CHỜ NGƯỜI DÙNG (F13)
+### 7.3 TC9: "không giật góc quá 5°" (F13, theo người dùng, goal §7)
 
-> **⏸ CHỖ TRỐNG F13.** Định nghĩa "giật" để chấm TC9 **chưa chốt**, đang chờ người dùng quyết. Định nghĩa cửa sổ 0.15 s của vòng 2 đã **rút lại**: reviewer chỉ ra nó là cái làm hai lần đổi khi bay PASS (khoảng 14° và 11.5° trong < 0.5 s). Phần 3–4 không được cài phần chấm "giật" cho tới khi người dùng trả lời. Các lựa chọn reviewer nêu (chưa chọn):
-> - (a) `|Δ góc đặt|` và `|Δ tilt thật|` ≤ 5° trên cả cửa sổ blend 0.5 s (và tilt thật 1 s) cho mọi lần đổi;
-> - (b) "giật" = phần lệch so với quỹ đạo góc đặt mà chế độ mới tự đòi, nêu rõ trong bảng.
->
-> Nếu chọn (a), lần đổi PosHold → Angle khi đang giữ cần và lần Angle → PosHold khi đang trôi sẽ cần đổi kịch bản hoặc thiết kế chuyển chế độ. Phải quyết trước Cổng 2.
+Với mỗi lần đổi chế độ ở `t_sw` (chu kỳ `mode` đổi). `cần ở giữa` nghĩa là `rx = ry = 0` trong kịch bản trên suốt cửa sổ chấm.
+- **Điều kiện 1** (R1 khi cần ở giữa): `max ‖(true_roll, true_pitch)(t) − (true_roll, true_pitch)(t_sw)‖ ≤ 5°` trên `[t_sw, t_sw + 1.0 s]`, đo bằng độ lớn vector, chặt hơn so độ nghiêng vô hướng.
+- **Điều kiện 2** (R1 khi đang gạt cần, và cũng kiểm ở mọi lần đổi): với mọi cặp chu kỳ cách nhau ≤ 0.1 s (20 mẫu) trong `[t_sw − 0.1 s, t_sw + 1.5 s]`, `‖(roll_sp_cmd, pitch_sp_cmd)(t₂) − (…)(t₁)‖ ≤ 5°`. Cần phải giữ cố định suốt cửa sổ này, để phi công không tự làm nhảy góc đặt. Thêm: tại `t_sw + 1.5 s`, góc đặt đã bám tới góc chế độ mới đòi (lệch ≤ 0.5°, cột `blend_active = 0`), chứng tỏ tổng thay đổi lớn vẫn đi hết.
 
-Phần đã chốt, không phụ thuộc F13:
+Ngoài ra:
 - `mode` chỉ đổi ở đúng chu kỳ có sườn R1, không thêm lần nào;
 - `mode_event` đúng loại;
 - stderr có "giữ vị trí (R1)" và "giữ góc (R1)";
@@ -979,7 +1021,7 @@ Mọi kịch bản mới mở đầu giống `hover`: arm lúc 2.5 s, cất cán
 | `pos_hold` | TC5 | R1 lúc 8 s, cần ở giữa. 8–40 s không chạm cần | §7.2. Tư thế < 5° |
 | `pos_stop` | TC6 | R1 lúc 8 s. 9–13 s `ry = 0.81` (n = 0.8, v_sp = 1.6 m/s, để v̄ thật ≥ 1.5). 13 s thả. Tới 20 s | §7.5 (điều kiện trước một phía, F14) |
 | `vel_track` | TC7, AT2 | R1 lúc 8 s. 9–14 s `ry = 1`. 16–21 s `rx = 1`. 23–28 s `rx = ry = 0.7071` | §7.5 |
-| `mode_switch` | TC9, TC1 | Hover: R1 lúc 8 s (→ PosHold), 12 s (→ Angle). Khi bay: 13.0–13.8 s `ry = 0.4` (Angle, tăng tốc), thả. R1 lúc 15.0 s (→ PosHold, đang trôi, cần ở giữa). 17.0–21.0 s `ry = 0.55` (Move, v_sp ≈ 1 m/s). R1 lúc 20.0 s (→ Angle, cần vẫn giữ). 21 s thả. R1 giữ 0.5 s ở lần 8 s (chỉ đổi 1 lần) | §7.3. **⏸ Phần chấm "giật": CHỜ NGƯỜI DÙNG (F13)** |
+| `mode_switch` | TC9, TC1 | Hover, cần ở giữa: R1 lúc 8 s (→ PosHold, giữ R1 0.5 s: chỉ đổi 1 lần), 12 s (→ Angle). Trôi, cần ở giữa: 14.0–14.8 s `ry = 0.4` (Angle), thả; R1 lúc 16.0 s (→ PosHold khi đang trôi, `\|v_true\| ∈ [0.6, 1.4]` m/s); R1 lúc 19.0 s (→ Angle, hover). Gạt cần: 20.0–24.5 s `ry = 0.3` (Angle, khoảng 9°); R1 lúc 20.5 s (→ PosHold khi đang gạt, Move v_sp = 0.6 m/s); R1 lúc 23.0 s (→ Angle khi đang gạt, góc đặt về khoảng 9°). Thả 24.5 s, hết 27 s | §7.3: điều kiện 1 ở 4 lần cần ở giữa (8, 12, 16, 19 s); điều kiện 2 ở cả 6 lần, chủ yếu 20.5 và 23 s. Cột log mới `blend_active` |
 | `flow_loss` | AT3 | PosHold lúc 8 s. 12 s `flow_fault = 1`. 13 s R1 (phải bị từ chối). 14–15 s `ry = 0.525`. 17 s `flow_fault = 0`. 19 s R1 (phải được nhận: im lặng không gây khoá) | `mode` = Angle trong ≤ 0.215 s sau 12 s, `mode_event = FlowLost`. stderr có "mất optical flow" và "từ chối giữ vị trí". `state` luôn FLYING. Nghiêng thật < 10° trong 12–14 s. Pitch thật ≤ −12° trong 14–15 s (phi công điều khiển được). < 2° lúc 16 s. 17–19 s vẫn Angle (không tự quay lại). Sau R1 lúc 19 s: PosHold |
 | `flow_garbage` | AT3 | Như `flow_loss` nhưng 12 s `flow_fault = 2` (+2.5 rad/s, chất lượng cao). R1 lúc 13 s **và** 15 s (sau mọi cửa sổ khởi tạo lại). 17 s `flow_fault = 0`. R1 lúc 18 s | Về Angle ≤ 0.215 s, `mode_event = FlowLocked`, `flow_rej = Gate` trước lúc đổi, `nav_locked = 1` từ khi khoá tới hết. Cả ba lần R1 bị từ chối. `hypot(vx, vy)` ước lượng ≤ 1 m/s trong lúc chờ. Pitch thật ≤ −12° trong 14–15 s |
 | `flow_garbage_from_arm` | AT3 (F18) | `flow_fault = 2` từ 0 s (trước khi arm). Cất cánh như `hover`. R1 lúc 8 s và 10 s | `nav_valid = 0` suốt, `flow_rej = NotInit` sau khi cất cánh, cả hai lần R1 bị từ chối (`RefusedNoFlow`), `mode = Angle` suốt, `max hypot(roll_sp_cmd, pitch_sp_cmd) ≤ 2°` khi cần ở giữa |
@@ -1018,6 +1060,7 @@ Biến thể 3 hạt giống (`GZ_SEED` = 1, 2, 3) cho `pos_hold`, `pos_stop` v�
   - rời FLYING → Angle, gồm LANDING → FLYING vẫn Angle;
   - KILL thắng;
   - giữ R1 không đổi hai lần.
+- `test_setpoint_blender` (F13): bước 15° khi đang gạt cần → mọi cửa sổ 0.1 s ≤ 3.5°, tới đích, tắt không nhảy; cần ở giữa → suốt 1 s trong 3.5° quanh sp0, rồi đi tiếp ≤ 30°/s; chạm cần trong dải yên → bỏ dải yên; đầu ra luôn ≤ 30° (AT2) với đích ngẫu nhiên trong nón; `limited` đúng.
 - `test_motor_rpm`: STOP ở t ≤ 0 và NaN, min RPM, √t, kẹp ở t > 1.
 - `test_safety_gate` (thêm): `rpm()` = `thrust_to_rpm(thrust())`, `all_off().rpm() = 0`, KILL/DISARMED cho rpm = 0.
 - `test_sim_models`:
@@ -1053,7 +1096,7 @@ Biến thể 3 hạt giống (`GZ_SEED` = 1, 2, 3) cho `pos_hold`, `pos_stop` v�
 | TC6 | `PositionController` Move → Brake → Hold | FLYING / PosHold | `test_position_controller`, `test_poshold_closed_loop` | `pos_stop` |
 | TC7 | `PositionController` (Move), `vel_max_xy`, `limit_tilt` | FLYING / PosHold / Move | `test_position_controller` | `vel_track` |
 | TC8 | toàn bộ; CSV 13 cột; cột log thêm vào cuối | — | `ctest` (mọi unit test, lint) | 13 kịch bản cũ với ngưỡng cũ |
-| TC9 | FSM (sườn R1, `mode_event`), `PositionController::reset`, slew trong `FlightLoop` | FLYING Angle ↔ PosHold | `test_flight_state_machine`, `test_position_controller` (bumpless) | `mode_switch` (§7.3). **⏸ Định nghĩa "giật" CHỜ NGƯỜI DÙNG (F13)** |
+| TC9 | FSM (sườn R1, `mode_event`), `PositionController::reset` (bumpless) + `freeze_i`, `SetpointBlender` (dải yên 3.5° / 1 s, giới hạn 30°/s tới khi bám kịp) | FLYING Angle ↔ PosHold (cần ở giữa và cần đang gạt) | `test_setpoint_blender`, `test_flight_state_machine`, `test_position_controller` (bumpless), `test_poshold_closed_loop` (đổi chế độ khi trôi 1 m/s) | `mode_switch` (§7.3: điều kiện 1 ở 8/12/16/19 s, điều kiện 2 ở cả 6 lần) |
 | RB1 | lõi: `nav_estimator`, `position_controller`, `motor_rpm`; sim: `sim_models.*` ở `src/hal/gz/` (thư viện `drone_sim_models`, không gz), plugin ở `sim/plugins/` | — | `lint_core_pure`; build `drone_core` + `drone_sim_models` + `unit_tests` (gồm `test_sim_models`) với `DRONE_WITH_GZ=OFF` | — |
 | RB2 | `FlightLoop` chỉ nhận `ImuSource`, `RangeSource`, `FlowSource`, `PilotInput`. `Truth` chỉ vào `Logger` | — | `lint_core_pure`; `test_flight_loop` chỉ dùng fake | mọi kịch bản PosHold (flow có nhiễu) |
 | RB3 | `NavEstimator`, `PositionController`, FSM, `thrust_to_rpm` | 200 Hz | `bench_core` (§10) | — |
@@ -1116,10 +1159,10 @@ Không cấp phát động, không khoá, không chặn. Lịch sử gyro là m�
 
 **Mới:**
 - `sim/plugins/CMakeLists.txt`, `sim/plugins/body_drag/BodyDrag.cc`
-- `src/core/nav_estimator.{hpp,cpp}`, `src/core/position_controller.{hpp,cpp}`, `src/core/motor_rpm.{hpp,cpp}`
+- `src/core/nav_estimator.{hpp,cpp}`, `src/core/position_controller.{hpp,cpp}`, `src/core/setpoint_blender.{hpp,cpp}`, `src/core/motor_rpm.{hpp,cpp}`
 - `src/hal/gz/sim_models.{hpp,cpp}` (`FlowSim`, `FlowSimOptions`, `FlowFault`)
 - `src/hal/fake/null_flow.hpp`
-- `tests/unit/test_nav_estimator.cpp`, `test_position_controller.cpp`, `test_motor_rpm.cpp`, `test_sim_models.cpp`, `test_poshold_closed_loop.cpp`, `bench_core.cpp`
+- `tests/unit/test_nav_estimator.cpp`, `test_position_controller.cpp`, `test_setpoint_blender.cpp`, `test_motor_rpm.cpp`, `test_sim_models.cpp`, `test_poshold_closed_loop.cpp`, `bench_core.cpp`
 - `tests/lint/check_param_sources.py`, `tests/lint/core_is_pure.sh`
 - `tests/sim/scenarios/`: `esc_step`, `drag_tilt`, `pos_hold`, `pos_stop`, `vel_track`, `mode_switch`, `flow_loss`, `flow_garbage`, `flow_garbage_from_arm`, `flow_lowq`, `kill_poshold`, `link_loss_poshold` (12 CSV)
 - `sim/models/quad_x450/hal.conf` (sinh ra, không sửa tay)
@@ -1127,7 +1170,7 @@ Không cấp phát động, không khoá, không chặn. Lịch sử gyro là m�
 **Sửa:**
 - `CMakeLists.txt`:
   - `add_subdirectory(sim/plugins)` giữa dòng 11 và dòng 15;
-  - thêm 3 file nguồn vào `drone_core`;
+  - thêm 4 file nguồn vào `drone_core`;
   - thư viện tĩnh mới `drone_sim_models` (`src/hal/gz/sim_models.cpp`, link `drone_core`, không gz, cờ đầy đủ, **luôn build**, đặt ngoài `if(DRONE_WITH_GZ)`); `drone_gz` và `unit_tests` link vào (F16);
   - thêm test mới, `bench_core`, các test lint;
   - `drone_gz` link thêm `gz-msgs10` (đã có) để có `gz.msgs.Model`.
@@ -1171,7 +1214,7 @@ Không cấp phát động, không khoá, không chặn. Lịch sử gyro là m�
 | F5 | NIS theo phương sai (`P_v` + σ_m², có bảng số chứng minh 1 count được nhận và +2.5 rad/s bị loại ở d = 1 m và 4 m), `flow_min_updates`, `σ_v` tối đa, **cộng khoá vì rác** để rác hằng số không lọt lại. Có `flow_garbage` (fault 2, R1 lúc 13, 15, 18 s) và `flow_lowq` (fault 3). Có unit test | §2.8, §4.2, §8 |
 | F6 | `last_fix_t_ = FlowSample.t` của mẫu được nhận. `valid` theo `now − last_fix_t_`. Ngưỡng chấm: **vòng 3 đổi thành ≤ 0.2 s (F12)** | §2.8, §7.4 |
 | F7 | Rời FLYING → `mode = Angle` (`LeftFlying`), R1 chỉ có tác dụng ở FLYING, LANDING → FLYING ở Angle. Sửa stateDiagram §3.3. Thêm `kill_poshold`, `link_loss_poshold` | §2.11, §3.3, §8 |
-| F8 | **Đã rút ở vòng 3, chờ người dùng (F13).** Bản vòng 2 từng định nghĩa "giật": cửa sổ 0.15 s, cả att_sp lẫn tilt thật ≤ 5°, cộng cửa sổ 1.0 s lúc hover. `mode_switch` có hai lần đổi khi đang bay, điều kiện trước \|v\| đo được 0.6–1.4 m/s (nhịp gạt rồi trôi, vì deadband) | §7.3, §8 |
+| F8 | **Đã thay ở vòng 3 bằng định nghĩa của người dùng (F13, §7.3).** Bản vòng 2 từng định nghĩa "giật": cửa sổ 0.15 s, cả att_sp lẫn tilt thật ≤ 5°, cộng cửa sổ 1.0 s lúc hover. `mode_switch` có hai lần đổi khi đang bay, điều kiện trước \|v\| đo được 0.6–1.4 m/s (nhịp gạt rồi trôi, vì deadband) | §7.3, §8 |
 | F9 | Lint chỉ nhận 3 nhãn. Áp cho toàn bộ yaml (chuyển nhãn cũ) và khối `sim-v2` trong `params.hpp`. Chạy trong `sim/check.sh` và ctest. Đủ khoá mới: `esc.tau_s`, `body_drag.*`, `flow.*` (gồm bias/scale/latency), `flow_gate_sigma`, `flow_min_updates`, `flow_lockout_n`, `nav_acc_psd`… | §2.7, §6 |
 | F10 | Đưa vào hợp đồng: `wait_sample` chờ tem odometry **và** joint_state ≥ tem IMU. Bộ đếm `truth_lag` vào log. Bộ chấm FAIL ở mọi kịch bản nếu lệch > 0 hoặc bỏ bản ghi > 0 | §2.6, §8 |
 | F11 | Cập nhật hết theo bản ghép: sơ đồ 3.1 (BodyDrag, JointStatePublisher trong Gazebo, motor tau = `esc.tau_s`, không còn EscLag/ALW), 3.2 (không còn bước wrench, có chờ tem), bảng an toàn (KILL: rotor giảm theo `esc.tau_s` trong plugin), bảng tham số (`esc.tau_s`, `body_drag.*` vào plugin, slowdown), truy vết TC3/TC4/AT3, rủi ro (bỏ R1 cũ, thêm "plugin không build", R3 joint_state), danh sách file (`sim/plugins/*`, `CMakeLists.txt`) | §3, §5, §6, §9, §11, §13 |
@@ -1183,18 +1226,18 @@ Không cấp phát động, không khoá, không chặn. Lịch sử gyro là m�
 | # | Đã sửa thế nào | Ở mục |
 |---|---|---|
 | F12 | Chấm AT3 **≤ 0.2 s** (đúng goal), bỏ 0.215 s. Hạ `flow_timeout_s` xuống 0.18 s [chon] và chốt `FlowFault` áp lúc `take()`, nên `last_fix_t_ ≤ t_lỗi` với mọi trễ: xấu nhất 0.185 s (im lặng / chất lượng thấp), khoảng 0.105 s (rác). Unit test thời hạn xấu nhất. `check_model.py` kiểm `flow_timeout_s + 1/loop_rate_hz < 0.2` | §2.8, §6.1, §7.4, §8.2, §9 |
-| F13 | **Chưa làm, chờ người dùng.** Rút định nghĩa 0.15 s, để chỗ trống ⏸ có đánh dấu ở §7.3, dòng `mode_switch` §8, dòng TC9 §9, và §15 mục 3 (chặn cổng) | §7.3, §8, §9, §15 |
+| F13 | Người dùng chốt ở goal §7: (1) cần ở giữa thì nghiêng thay đổi ≤ 5° trong 1 s; (2) cần đang gạt thì góc đặt không nhảy > 5° trong bất kỳ 0.1 s nào. Thiết kế: `SetpointBlender` với dải yên 3.5° quanh góc cũ suốt 1 s khi cần ở giữa (điều kiện 1), giới hạn tốc độ vector 30°/s tới khi bám kịp, không giới hạn thời gian nên không có bước nhảy lúc tắt (điều kiện 2, ≤ 3.5° mỗi 0.1 s). AT2 giữ nhờ tổ hợp lồi trong nón 30° và `limit_tilt` cuối. PosCtl `freeze_i` chống windup. Thay `mode_blend_s` bằng `mode_quiet_s`, `mode_quiet_band_deg`, `blend_done_deg`. `mode_switch` đo cả hai điều kiện (4 lần cần ở giữa, 2 lần đang gạt), có unit test `test_setpoint_blender` | §2.9b, §2.12, §3.2, §5, §6.1, §7.3, §8, §9 |
 | F14 | Điều kiện trước TC6 một phía: `v̄(12–13) ∈ [1.5, 1.7] m/s`, dưới 1.5 thì kịch bản không hợp lệ. Lệnh cần đổi thành `ry = 0.81` (v_sp = 1.6 m/s) để chạy thật đạt ≥ 1.5 | §7.5, §8 |
 | F15 | Chấm TC3 bằng t₆₃ trực tiếp từ tem dòng `rpm_cmd` đổi, nội suy giữa 2 mẫu, gồm trễ thuần, trong `esc.tau_s` ±20%. Hồi quy chỉ để chẩn đoán | §0.2 G3, §4.4, §7.1 |
 | F16 | Thư viện tĩnh `drone_sim_models` (không gz, cờ đầy đủ, luôn build); `drone_gz` và `unit_tests` link vào; build test được với `DRONE_WITH_GZ=OFF` | §1, §2.6, §9 RB1, §13 |
 | F17 | `sim.truth_wait_s` vào `params.yaml` → `hal.conf`; `flow_dt_max_s`, `flow_max_latency_s` vào `params.hpp`; `kGyroHist` = 32 ghi trong bảng, ctor kiểm đủ chỗ; `check_model.py` kiểm `flow.latency_s ≤ flow_max_latency_s` | §2.6, §2.7, §2.8, §4.2, §6 |
 | F18 | Chỉ khởi tạo khi ARMED trên đất, đứng yên: v̂ = 0, cần `flow_min_updates` mẫu có flow tịnh tiến trung bình ≤ 0.15 rad/s. Đã cất cánh mà chưa khởi tạo thì nav không hợp lệ tới lần arm sau (`NotInit`). Thêm kịch bản `flow_garbage_from_arm` và unit test. Giới hạn còn lại ghi ở R12 | §2.8, §3.3, §4.2, §8, §11 |
 
-## 15. Cần người dùng duyệt (mục 3 chặn cổng; các mục còn lại không chặn)
+## 15. Cần người dùng duyệt (không chặn cổng)
 
 1. **Công thức thrust → RPM cho bước 6e** (§2.2, §4.6): `rpm = max(motor_rpm_min, rpm_max·√t)`, với t ≤ 0 thì STOP. Đây là đề xuất. `requirements.md` mới chốt đơn vị. Cần duyệt khi làm 6e.
 2. **Cách đo "chỗ thả" của TC5** (§7.2): vị trí thật ở chu kỳ đầu PosHold, cửa sổ 30 s, quãng phanh tính vào ngưỡng.
-3. **⏸ Định nghĩa "giật" của TC9 (F13), CHẶN CỔNG, người dùng phải quyết trước Cổng 2** (§7.3): chọn (a) ≤ 5° trên cả cửa sổ blend 0.5 s / tilt thật 1 s, hoặc (b) lệch so với quỹ đạo góc mà chế độ mới tự đòi. Định nghĩa 0.15 s của vòng 2 đã rút lại.
+3. **Định nghĩa "giật" của TC9:** đã được người dùng chốt (goal §7) và đưa vào thiết kế (§2.9b, §7.3). Không còn chờ. Nếu muốn đổi `mode_quiet_band_deg` (3.5°) hay `tilt_slew_deg_s` (30°/s) thì đó là chọn tham số, không đổi ngưỡng.
 4. **Khoá vì rác tới lần arm sau** (§4.2, R9): an toàn hơn, nhưng một lần nhiễu thật có thể làm mất giữ vị trí cả chuyến bay.
 5. **`flow.count_rad`** 0.0021 so với 0.021 (U1). Cần kiểm theo mã Bitcraze.
 6. **`button_mode = 7`** (R1). Cần kiểm khi bay thử.
