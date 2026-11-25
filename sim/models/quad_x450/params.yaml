@@ -1,0 +1,64 @@
+# Tham số mô hình quad X450 cho Gazebo.
+# Sửa file này rồi chạy:  python3 sim/tools/gen_model.py
+# Hệ trục thân: FLU (x trước, y trái, z lên), gốc tại tâm khung.
+# Nguồn gốc: "uoc_luong" = ước lượng chưa đo; thay bằng số đo khi có phần cứng thật.
+
+name: quad_x450
+
+# Khung chữ X, khoảng cách motor chéo (motor tới motor)
+wheelbase_m: 0.450            # uoc_luong: khung F450 tiêu chuẩn
+motor_height_m: 0.025         # mặt trên motor cao hơn tâm khung
+rotor_height_m: 0.045         # mặt phẳng cánh quạt
+
+# Thứ tự motor theo ArduPilot Quad X, đánh số từ 0.
+# corner: fr = trước-phải, rl = sau-trái, fl = trước-trái, rr = sau-phải
+# spin nhìn từ trên xuống.
+motors:
+  - {corner: fr, spin: ccw}   # M0
+  - {corner: rl, spin: ccw}   # M1
+  - {corner: fl, spin: cw}    # M2
+  - {corner: rr, spin: cw}    # M3
+
+# Bộ phận gắn cứng trên thân: khối lượng (kg), hình hộp (m), tâm (m).
+# Quán tính thân được tính từ các bộ phận này (định lý trục song song).
+components:
+  center_plates: {mass: 0.16, size: [0.14, 0.14, 0.04],  pos: [0, 0, 0]}        # uoc_luong: 2 tấm F450
+  electronics:   {mass: 0.24, size: [0.09, 0.06, 0.03],  pos: [0, 0, 0.035]}    # uoc_luong: Pi4 + CAN HAT + BNO055 + 4 ESC
+  battery:       {mass: 0.33, size: [0.14, 0.045, 0.03], pos: [0, 0, -0.04]}    # uoc_luong: LiPo 4S 3000 mAh
+  wiring_misc:   {mass: 0.20, size: [0.10, 0.10, 0.02],  pos: [0, 0, 0]}        # uoc_luong: dây, receiver RC, ốc
+arm:
+  mass: 0.03                  # uoc_luong: mỗi tay
+  radius: 0.008
+motor:
+  mass: 0.06                  # uoc_luong: mỗi motor ~920 KV
+  radius: 0.014
+  height: 0.03
+landing_gear:
+  mass_total: 0.16            # uoc_luong: 4 chân
+  height: 0.10                # từ tâm khung xuống đất
+  foot_offset_m: 0.10         # chân đặt tại (±0.10, ±0.10)
+
+# Cánh quạt / động lực học rotor (plugin MulticopterMotorModel)
+rotor:
+  mass: 0.012                 # uoc_luong: cánh 10x4.5
+  diameter_m: 0.254
+  max_thrust_n: 7.4           # uoc_luong: tỉ lệ lực đẩy/trọng lượng 2:1 cho 1.5 kg
+  max_rot_velocity: 838.0     # rad/s (8000 rpm), uoc_luong
+  moment_constant: 0.016      # m, mô-men yaw = moment_constant * lực đẩy
+  time_constant_up: 0.0125    # s, mặc định Gazebo X3
+  time_constant_down: 0.025   # s, mặc định Gazebo X3
+  rotor_drag_coefficient: 8.06428e-05    # mặc định Gazebo X3
+  rolling_moment_coefficient: 1.0e-06    # mặc định Gazebo X3
+
+# IMU mô phỏng, đặt ở vị trí Pi. Nhiễu theo datasheet BNO055:
+# gyro 0.014 °/s/√Hz, accel 150 µg/√Hz, lấy băng thông ~100 Hz.
+imu:
+  rate_hz: 200
+  pos: [0, 0, 0.035]
+  gyro_noise_stddev: 0.0024   # rad/s
+  gyro_bias_stddev: 0.005     # rad/s, uoc_luong
+  accel_noise_stddev: 0.0147  # m/s^2
+  accel_bias_stddev: 0.05     # m/s^2, uoc_luong
+
+room_size_m: 20.0             # phòng mô phỏng vuông, tường cao 3 m (đủ chỗ trôi khi test góc)
+physics_step_s: 0.001         # 1 kHz, đủ cho IMU 200 Hz và vòng điều khiển tới 500 Hz

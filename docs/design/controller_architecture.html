@@ -1,0 +1,406 @@
+<title>Bộ điều khiển drone_li4w</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Bố cục: một cột tài liệu kỹ thuật, bảng và sơ đồ cuộn ngang trong khung riêng; màu theo đèn báo buồng lái */
+:root {
+  --bg: #f6f7f9; --surface: #ffffff; --fg: #18202b; --muted: #5b6676; --line: #d9dee6;
+  --accent: #1d5f8a; --accent-soft: #e3eef6;
+  --ok: #1f7a4d; --warn: #9a6100; --bad: #b3261e;
+  --ok-soft: #e4f3ea; --warn-soft: #fbf0dc; --bad-soft: #fbe6e4;
+  --font-display: "Be Vietnam Pro", "Segoe UI", system-ui, sans-serif;
+  --font-body: "Be Vietnam Pro", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #11161d; --surface: #18202a; --fg: #e3e8ef; --muted: #98a3b3; --line: #2b3542;
+  --accent: #6db3e0; --accent-soft: #1b2c3a;
+  --ok: #6fcf97; --warn: #f0b85a; --bad: #f28b82;
+  --ok-soft: #173126; --warn-soft: #3a2c12; --bad-soft: #3d1c1a; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #11161d; --surface: #18202a; --fg: #e3e8ef; --muted: #98a3b3; --line: #2b3542;
+  --accent: #6db3e0; --accent-soft: #1b2c3a;
+  --ok: #6fcf97; --warn: #f0b85a; --bad: #f28b82;
+  --ok-soft: #173126; --warn-soft: #3a2c12; --bad-soft: #3d1c1a; color-scheme: dark }
+
+body { background: var(--bg); color: var(--fg); font-family: var(--font-body); font-size: 15px; line-height: 1.6; }
+.page { max-width: 980px; margin: 0 auto; padding-block: 32px 64px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: grid; gap: 40px; }
+header { display: grid; gap: 12px; }
+.eyebrow { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+h1 { font-family: var(--font-display); font-size: clamp(26px, 4vw, 34px); line-height: 1.2; margin: 0; text-wrap: balance; }
+h2 { font-family: var(--font-display); font-size: 21px; margin: 0; text-wrap: balance; }
+h3 { font-size: 16px; margin: 0; }
+p { margin: 0; max-width: 68ch; }
+section { display: grid; gap: 14px; min-width: 0; }
+.sec-head { display: flex; align-items: baseline; gap: 10px; border-bottom: 1px solid var(--line); padding-bottom: 6px; }
+.sec-head .n { font-family: var(--font-mono); color: var(--accent); font-weight: 600; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { font-size: 13px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); }
+.chip b { color: var(--accent); font-weight: 600; }
+.status { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; }
+.pill { font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 999px; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.info { background: var(--accent-soft); color: var(--accent); }
+.diagram, .tablewrap, pre.formula { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+.diagram { padding: 16px; }
+.diagram pre.mermaid { margin: 0; background: transparent; }
+.tablewrap { padding: 0; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 600; background: var(--bg); }
+tr:last-child td { border-bottom: 0; }
+td.num { font-variant-numeric: tabular-nums; font-family: var(--font-mono); font-size: 13px; white-space: nowrap; }
+code, .mono { font-family: var(--font-mono); font-size: 13px; }
+pre.formula { margin: 0; padding: 14px 16px; font-family: var(--font-mono); font-size: 13px; line-height: 1.7; }
+.note { font-size: 14px; color: var(--muted); }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.grid2 > div { min-width: 0; display: grid; gap: 8px; align-content: start; }
+ul { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
+li { max-width: 72ch; }
+.sign-pos { color: var(--ok); font-weight: 600; }
+.sign-neg { color: var(--bad); font-weight: 600; }
+</style>
+
+<div class="page">
+<header>
+  <div class="eyebrow">drone_li4w · Phần 2b · sơ đồ giải thuật</div>
+  <h1>Bộ điều khiển drone_li4w</h1>
+  <div class="status">
+    <span>Ngày 2026-11-20</span>
+    <span class="pill ok">bản 4: giữ độ cao đã code, đã test trong Gazebo</span>
+    <span class="note">Unit test 77/77, kịch bản Gazebo 13/13 PASS. Bản 3 cho ga hở vòng; khi bay tay, thả cần thì ga giữ ở 66% (cao hơn mức hover) và drone vọt lên 5 km. Bản 4 thay bằng giữ độ cao. Các phần đổi có nhãn <span class="pill info">mới</span>.</span>
+  </div>
+  <div class="chips">
+    <span class="chip"><b>Vòng lặp</b> một vòng, nhịp theo IMU (A)</span>
+    <span class="chip"><b>Điều khiển</b> cascade góc P → tốc độ PID</span>
+    <span class="chip"><b>Hệ trục</b> NED / FRD</span>
+    <span class="chip"><b>Ngôn ngữ</b> C++17</span>
+    <span class="chip"><b>IMU</b> BNO055 UART, 200 Hz</span>
+    <span class="chip"><b>Tay cầm</b> Mode 2</span>
+    <span class="chip"><b>Độ cao</b> ToF, giữ độ cao</span>
+    <span class="chip"><b>Mô phỏng</b> Gazebo, bước tất định</span>
+  </div>
+</header>
+
+<section>
+  <div class="sec-head"><span class="n">1</span><h2>Kiến trúc tổng thể</h2></div>
+  <p>Lõi thuật toán không biết phần cứng. HAL có hai bản, Gazebo và Pi thật, chọn lúc khởi động. Mọi lệnh ra motor đi qua <code>SafetyGate</code>. Chỉ có hai thread: vòng điều khiển và thread ghi log.</p>
+  <div class="diagram"><pre class="mermaid">
+flowchart LR
+  subgraph HAL_IN["HAL vào"]
+    IMU["ImuSource<br/>gz: /quad_x450/imu (FLU→FRD)<br/>pi: BNO055 /dev/ttyAMA3"]
+    PIL["PilotInput<br/>/dev/input/js0<br/>(sau: RC)"]
+    RNG["RangeSource 🆕<br/>gz: độ cao thật + nhiễu, 50 Hz<br/>pi: ToF VL53L1X (I2C)"]
+    CLK["Clock<br/>gz: thời gian mô phỏng<br/>pi: CLOCK_MONOTONIC"]
+  end
+  subgraph CORE["Lõi thuật toán (control thread, SCHED_FIFO, 200 Hz)"]
+    EST["Estimator<br/>Mahony"]
+    AEST["AltitudeEstimator 🆕<br/>h, v_z"]
+    ALT["AltitudeController 🆕<br/>P độ cao → PI vận tốc"]
+    MAP["PilotMapper<br/>Mode 2"]
+    FSM["FlightStateMachine"]
+    ATT["AttitudeController<br/>P"]
+    RATE["RateController<br/>PID"]
+    MIX["Mixer<br/>Quad X"]
+    GATE["SafetyGate"]
+  end
+  subgraph HAL_OUT["HAL ra"]
+    MOT["MotorSink<br/>gz: ω=ω_max·√t → motor_speed<br/>pi: CAN (chờ chọn ESC)"]
+  end
+  LOG["log thread<br/>ring buffer → file"]
+
+  IMU -- "gyro, accel 200 Hz" --> EST
+  PIL -- "trục, nút" --> MAP
+  CLK --> FSM
+  EST -- "q, ω" --> ATT
+  EST -- "q, ω" --> FSM
+  MAP -- "lên/xuống, góc đặt, yaw rate, arm, kill" --> FSM
+  FSM -- "setpoint, trạng thái" --> ATT
+  ATT -- "ω đặt" --> RATE
+  EST -- "ω đo" --> RATE
+  RATE -- "mô-men chuẩn hoá u" --> MIX
+  RNG -- "khoảng cách 50 Hz" --> AEST
+  EST -- "q, accel" --> AEST
+  AEST -- "h, v_z" --> ALT
+  AEST -- "h, cảm biến tốt?" --> FSM
+  FSM -- "v_z đặt, trạng thái" --> ALT
+  ALT -- "ga tổng" --> MIX
+  MIX -- "lực đẩy t[4] 0..1" --> GATE
+  FSM -- "trạng thái" --> GATE
+  GATE -- "SafeCommand" --> MOT
+  CORE -. "bản ghi mỗi chu kỳ" .-> LOG
+  </pre></div>
+  <p class="note">Bản Gazebo của <code>ImuSource::wait_sample()</code> ra lệnh cho Gazebo bước 5 nhịp vật lý (5 ms) rồi chờ mẫu IMU. Nhờ vậy mỗi lần chạy cho cùng kết quả và chạy nhanh hơn thời gian thực được.</p>
+</section>
+
+<section>
+  <div class="sec-head"><span class="n">2</span><h2>Vòng lặp chính, một chu kỳ</h2></div>
+  <p>Chỗ duy nhất được phép chặn là <code>imu.wait_sample()</code>. Mọi thứ khác không chặn: đọc tay cầm, đẩy log, ghi motor.</p>
+  <div class="diagram"><pre class="mermaid">
+flowchart TD
+  A["imu.wait_sample(timeout = 20 ms)<br/>⏸ CHẶN: pi ~1.6 ms UART · gz bước 5 ms"] --> B{"có mẫu?"}
+  B -- "không (quá 20 ms)" --> F1["health.imu_timeout = true"]
+  B -- "có" --> C{"mẫu hợp lệ?<br/>không NaN, |ω| &lt; 2000°/s,<br/>|a| &lt; 16 g, 2 ms &lt; dt &lt; 20 ms"}
+  C -- "không" --> F2["bỏ mẫu, đếm lỗi<br/>3 lần liên tiếp → lỗi IMU"]
+  C -- "có" --> D["estimator.update(gyro, accel, dt)"]
+  D --> D2["range.poll() không chặn 🆕<br/>alt_est.update(h đo, accel, q)"]
+  D2 --> E["pilot.poll() không chặn<br/>mapper → PilotCmd"]
+  F1 --> G
+  F2 --> G
+  E --> G["fsm.update(pilot, attitude, health, t)"]
+  G --> H{"trạng thái cần bay?<br/>ARMED / FLYING / LANDING"}
+  H -- "không" --> Z["t[4] = 0, reset tích phân PID"]
+  H -- "có" --> I["attitude_ctl: góc đặt → ω đặt"]
+  I --> J["rate_ctl: ω đặt − ω đo → u (roll, pitch, yaw)"]
+  J --> J2["alt_ctl: v_z đặt − v_z → ga tổng 🆕"]
+  J2 --> K["mixer: ga + u → t[4], chống bão hoà"]
+  K --> L
+  Z --> L["safety_gate.apply(state, t[4]) → SafeCommand"]
+  L --> M["motors.write(SafeCommand)"]
+  M --> N["log.push(bản ghi) không chặn, đầy thì bỏ"]
+  N --> O{"chu kỳ &gt; 10 ms?"}
+  O -- "có" --> P["đếm overrun<br/>5 lần liên tiếp → lỗi vòng lặp"]
+  O -- "không" --> A
+  P --> A
+  </pre></div>
+</section>
+
+<section>
+  <div class="sec-head"><span class="n">3</span><h2>State machine</h2></div>
+  <div class="diagram"><pre class="mermaid">
+stateDiagram-v2
+  [*] --> DISARMED
+  DISARMED --> ARMED: "giữ L2+R2 1 s, cần trái ở giữa, nghiêng &lt; 10°, IMU tốt, gyro đã hiệu chuẩn, đo được độ cao, có tay cầm"
+  ARMED --> DISARMED: "giữ L2+R2 1 s, hoặc không cất cánh trong 5 s"
+  ARMED --> FLYING: "cần trái lên &gt; 50%"
+  FLYING --> ARMED: "đã đáp: h &lt; 0.1 m, |v_z| &lt; 0.2 m/s, đang lệnh xuống, suốt 1 s"
+  FLYING --> LANDING: "mất tay cầm &gt; 0.5 s, hoặc mất độ cao &gt; 0.3 s"
+  LANDING --> DISARMED: "đã đáp 1 s, hoặc quá thời gian"
+  LANDING --> FLYING: "tay cầm trở lại, độ cao tốt, cần trái được gạt"
+  ARMED --> FAULT: "lỗi an toàn"
+  FLYING --> FAULT: "lỗi an toàn"
+  LANDING --> FAULT: "lỗi an toàn"
+  FAULT --> DISARMED: "hết lỗi, ga &lt; 5%, giữ L2+R2 1 s"
+  DISARMED --> DISARMED: "KILL"
+  ARMED --> DISARMED: "KILL"
+  FLYING --> DISARMED: "KILL"
+  LANDING --> DISARMED: "KILL"
+  </pre></div>
+  <div class="tablewrap"><table>
+    <tr><th>Trạng thái</th><th>Motor</th><th>Ý nghĩa</th></tr>
+    <tr><td><code>DISARMED</code></td><td>0</td><td>Mặc định lúc khởi động. Không quay.</td></tr>
+    <tr><td><code>ARMED</code></td><td>chạy không tải 5%</td><td>Cánh quay chậm để báo hiệu đã arm. PID tắt, tích phân bằng 0.</td></tr>
+    <tr><td><code>FLYING</code></td><td>theo bộ điều khiển</td><td>Giữ góc theo cần phải, yaw theo tốc độ. <span class="pill info">mới</span> Cần trái đặt vận tốc lên/xuống; thả cần thì giữ độ cao hiện tại.</td></tr>
+    <tr><td><code>LANDING</code></td><td>theo bộ điều khiển độ cao</td><td><span class="pill info">mới</span> Giữ thăng bằng, hạ đều 0.5 m/s, chạm đất thì tắt motor. Quá <code>h/0.5 + 3 s</code> thì tắt. Nếu lý do là <b>mất cảm biến độ cao</b>: hạ hở vòng như bản 3 (ga 0.85 × hover, 5 s).</td></tr>
+    <tr><td><code>FAULT</code></td><td>0, khoá lại</td><td>Lỗi IMU, nghiêng quá 60°, vòng lặp trễ. Phải xử lý xong và arm lại mới thoát.</td></tr>
+  </table></div>
+  <p class="note">KILL được xét trước mọi luật khác trong cùng chu kỳ, và đi thẳng về <code>DISARMED</code>.</p>
+</section>
+
+<section>
+  <div class="sec-head"><span class="n">4</span><h2>Thuật toán lõi</h2></div>
+  <div class="grid2">
+    <div>
+      <h3>4.1 Hệ trục và đổi trục (chỉ ở HAL Gazebo)</h3>
+      <pre class="formula">thân:  FRD  x trước, y phải, z xuống
+đất:   NED  x Bắc,  y Đông, z xuống
+
+FLU → FRD:   v_frd = ( x, −y, −z )
+IMU đứng yên (FRD): a = (0, 0, −9.81) m/s²</pre>
+      <p class="note">Dấu dương trong FRD: roll + = nghiêng phải, pitch + = ngóc mũi, yaw + = quay phải.</p>
+    </div>
+    <div>
+      <h3>4.2 Estimator: bộ lọc Mahony</h3>
+      <pre class="formula">v̂   = Rᵀ(q) · (0, 0, −1)        hướng "lên" ước lượng, thân
+e    = (a / |a|) × v̂             sai số, rad
+bỏ e nếu | |a| − g | &gt; 0.15 g      đang gia tốc mạnh
+I   += Ki · e · dt
+ω'   = ω_gyro + Kp · e + I       rad/s
+q   += ½ · q ⊗ (0, ω') · dt ; chuẩn hoá q</pre>
+      <p class="note">Không dùng la bàn trong nhà, vì motor và dây làm nhiễu từ trường. Yaw tích phân từ gyro nên trôi chậm. Không sao, vì yaw điều khiển theo tốc độ.</p>
+      <p class="note"><b>Sửa khi code (2026-11-20):</b> khi bay, accel đo lực đẩy, luôn dọc trục thân, nên không thấy được độ nghiêng. Với Kp = 1.0, một bước roll 20° chỉ ước lượng được 15.8° và drone đâm tường. Vì vậy Kp = 1.0 và có tích phân khi ở dưới đất; Kp = 0.05 và ngừng tích phân khi bay. Bias gyro được hiệu chuẩn khi DISARMED và đứng yên, phải đủ 2 s mới cho arm.</p>
+    </div>
+    <div>
+      <h3>4.3 Vòng ngoài: góc (P)</h3>
+      <pre class="formula">ω_sp,x = K_att · (φ_sp − φ)        roll
+ω_sp,y = K_att · (θ_sp − θ)        pitch
+ω_sp,z = ψ̇_sp  (lấy thẳng từ cần)  yaw
+giới hạn |ω_sp| ≤ 200 °/s</pre>
+      <p class="note">Bản đầu dùng góc Euler, đủ chính xác khi nghiêng nhỏ hơn 30°. Có thể nâng lên sai số quaternion sau.</p>
+    </div>
+    <div>
+      <h3>4.4 Vòng trong: tốc độ quay (PID)</h3>
+      <pre class="formula">e    = ω_sp − ω                       rad/s
+P    = Kp · e
+I   += Ki · e · dt ; |I| ≤ 0.3         chống tích luỹ
+D    = −Kd · LPF₄₀Hz( dω/dt )          D trên giá trị đo
+u    = clamp(P + I + D, −1, 1)         mô-men chuẩn hoá
+I = 0 khi không ở FLYING</pre>
+    </div>
+  </div>
+
+  <h3>4.5 Mixer Quad X (FRD)</h3>
+  <p>Lực đẩy chuẩn hoá của motor i: <code>t_i = T + R_i·u_roll + P_i·u_pitch + Y_i·u_yaw</code>, rồi kẹp vào khoảng [0.05, 1].</p>
+  <div class="tablewrap"><table>
+    <tr><th>Motor</th><th>Vị trí</th><th>Chiều quay</th><th>R (roll)</th><th>P (pitch)</th><th>Y (yaw)</th></tr>
+    <tr><td>M0</td><td>trước-phải</td><td>CCW</td><td class="num sign-neg">−1</td><td class="num sign-pos">+1</td><td class="num sign-pos">+1</td></tr>
+    <tr><td>M1</td><td>sau-trái</td><td>CCW</td><td class="num sign-pos">+1</td><td class="num sign-neg">−1</td><td class="num sign-pos">+1</td></tr>
+    <tr><td>M2</td><td>trước-trái</td><td>CW</td><td class="num sign-pos">+1</td><td class="num sign-pos">+1</td><td class="num sign-neg">−1</td></tr>
+    <tr><td>M3</td><td>sau-phải</td><td>CW</td><td class="num sign-neg">−1</td><td class="num sign-neg">−1</td><td class="num sign-neg">−1</td></tr>
+  </table></div>
+  <p class="note">Đã đối chiếu với bài kiểm tra mô hình. Tăng motor phải thì roll âm, tăng motor trước thì ngóc mũi, tăng nhóm CCW thì drone quay phải (yaw FRD dương). Chống bão hoà: ưu tiên roll và pitch. Trước hết dịch ga tổng, nếu vẫn tràn thì giảm phần yaw.</p>
+
+  <div class="grid2">
+    <div>
+      <h3>4.6 Lực đẩy → lệnh motor</h3>
+      <pre class="formula">T = k_F · ω²  ⇒  ω_i = ω_max · √t_i     Gazebo, rad/s
+ω_max = 838 rad/s ; ω_hover = 590 rad/s (t ≈ 0.50)
+Pi thật: chờ chọn ESC (dòng / ga / tốc độ)</pre>
+    </div>
+    <div>
+      <h3>4.7 Tay cầm → lệnh (Mode 2)</h3>
+      <pre class="formula">deadband 5% quanh tâm cho mọi cần
+lên:   c   = −axis1 / 32767  (−1..1)        🆕 không còn "ga"
+roll:  φ_sp = (axis2 / 32767) · 30°
+pitch: θ_sp = (axis3 / 32767) · 30°         đẩy lên = chúi mũi
+√(φ_sp² + θ_sp²) ≤ 30°   🆕 gạt chéo không nghêng quá 30°
+yaw:   ψ̇_sp = (axis0 / 32767) · 180°/s     dấu cần xác nhận
+arm / disarm: giữ L2+R2 (button8+button9) 1 s
+kill: L1 (số nút ghi vào config sau khi chạy script ghi nút)</pre>
+      <p class="note"><span class="pill info">mới</span> Cần trái tự bật về giữa, nên giữa cần nghĩa là "đứng yên ở độ cao này". Bản 3 cho cần trái đổi ga và giữ ga khi thả; bay thật thì không dùng được (drone vọt lên 5 km), nên bỏ.</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="sec-head"><span class="n">4.8</span><h2>Giữ độ cao <span class="pill info">mới</span></h2></div>
+  <p>Cần một cảm biến đo độ cao. Trong nhà dùng <b>ToF VL53L1X</b> gắn dưới bụng, nhìn xuống sàn. Cảm biến đo khoảng cách theo trục z thân, tới khoảng 4 m. Baro BMP388 nhiễu khoảng ±10 cm và bị luồng gió cánh quạt làm lệch, nên để dành cho lúc bay ngoài trời. Trong Gazebo, <code>RangeSource</code> lấy độ cao thật của drone, thêm nhiễu và giới hạn tầm giống VL53L1X. Cách này không mô phỏng sàn phản xạ kém hay ánh nắng.</p>
+  <div class="diagram"><pre class="mermaid">
+flowchart LR
+  STK["cần trái c<br/>−1..1"] --> SEL{"|c| &gt; deadband?"}
+  SEL -- "có: đang gạt" --> VS1["v_sp = c · v_max<br/>h_sp = h (bám theo)"]
+  SEL -- "không: thả cần" --> VS2["v_sp = K_h · (h_sp − h)<br/>h_sp giữ nguyên"]
+  VS1 --> CLMP["kẹp v_sp<br/>h ≥ h_max thì không cho lên"]
+  VS2 --> CLMP
+  CLMP --> PI["PI vận tốc<br/>T = T_hover + Kp·e_v + I"]
+  AE["AltitudeEstimator<br/>h, v_z"] --> VS2
+  AE --> PI
+  PI --> TILT["÷ cos(nghiêng)<br/>kẹp 0.1..0.9"]
+  TILT --> OUT["ga tổng → mixer"]
+  </pre></div>
+  <div class="grid2">
+    <div>
+      <h3>Ước lượng độ cao (lọc bù bậc 3)</h3>
+      <pre class="formula">h đo  = r · cos(nghiêng)        r: ToF; nghiêng &gt; 30° thì bỏ
+a_lên = −(R(q) · a_thân)_z − g   accel bỏ trọng lực, m/s²
+mỗi chu kỳ 5 ms:
+  v_z += (a_lên − b) · dt
+  h   += v_z · dt
+mỗi mẫu ToF 20 ms:  e = h_đo − h
+  h   += 3/τ  · e · dt_r
+  v_z += 3/τ² · e · dt_r
+  b   −= 1/τ³ · e · dt_r         bias accel
+τ = 0.5 s</pre>
+      <p class="note">ToF chỉ có 50 Hz và nhiễu. Accel thấy thay đổi ngay nhưng tích phân thì trôi. Bộ lọc dùng accel cho phần nhanh và ToF cho phần chậm, đồng thời học bias accel. Đây là cách ArduPilot từng làm (AP_InertialNav).</p>
+    </div>
+    <div>
+      <h3>Bộ điều khiển (P độ cao → PI vận tốc)</h3>
+      <pre class="formula">e_v = v_sp − v_z                (trục lên, m/s)
+I  += Ki_v · e_v · dt ; |I| ≤ 0.2
+T   = T_đoán + Kp_v · e_v + I       T_đoán = 0.5
+T   = clamp(T / cos(nghiêng), 0.1, 0.9)
+
+lúc cất cánh: h_sp = h_đất, I = 0
+I = 0 khi không bay</pre>
+      <p class="note"><b>Sửa khi code:</b> <code>T_đoán</code> là hằng số <code>hover_thrust_guess</code>, không lấy ước lượng ga hover lọc 1 s. Nếu dùng ước lượng đó thì có hai bộ tích phân cùng học ga hover và có thể dao động. Tích phân <code>I</code> tự bù phần sai (unit test: hover thật 0.62 vẫn giữ được 1.00 m). Ước lượng lọc 1 s chỉ còn dùng khi hạ hở vòng. Chia cho cos(nghiêng) để drone không tụt khi bay ngang. Gần trần thì <code>v_sp ≤ K_h · (h_max − h)</code>, nên drone chậm dần thay vì vọt qua trần (lúc đầu vọt tới 2.65 m, sau khi sửa dừng ở 2.50 m).</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="sec-head"><span class="n">5</span><h2>Lớp an toàn</h2></div>
+  <p>Kiểu dữ liệu chặn đường tắt. <code>MotorSink::write</code> chỉ nhận <code>SafeCommand</code>, và chỉ <code>SafetyGate</code> tạo được <code>SafeCommand</code>.</p>
+  <div class="tablewrap"><table>
+    <tr><th>Tình huống</th><th>Phản ứng</th><th>Module</th><th>Mức</th></tr>
+    <tr><td>Bấm KILL</td><td>Motor = 0 ngay trong chu kỳ đó, về DISARMED</td><td>PilotMapper → FSM → SafetyGate</td><td><span class="pill bad">cắt</span></td></tr>
+    <tr><td>Không có mẫu IMU quá 20 ms</td><td>FAULT, motor = 0</td><td>vòng lặp, FSM</td><td><span class="pill bad">cắt</span></td></tr>
+    <tr><td>Mẫu IMU sai (NaN, quá dải, dt lạ) 3 lần liên tiếp</td><td>FAULT, motor = 0. Một lần thì bỏ mẫu</td><td>vòng lặp, FSM</td><td><span class="pill bad">cắt</span></td></tr>
+    <tr><td>Nghiêng quá 60° suốt 0.1 s</td><td>FAULT, motor = 0. Chấp nhận rơi thay vì lao đi</td><td>FSM</td><td><span class="pill bad">cắt</span></td></tr>
+    <tr><td>Chu kỳ quá 10 ms, 5 lần liên tiếp</td><td>FAULT, motor = 0</td><td>vòng lặp, FSM</td><td><span class="pill bad">cắt</span></td></tr>
+    <tr><td>Mất tay cầm quá 0.5 s</td><td><span class="pill info">mới</span> LANDING: giữ thăng bằng, hạ 0.5 m/s, chạm đất thì tắt</td><td>PilotInput, FSM</td><td><span class="pill warn">hạ</span></td></tr>
+    <tr><td>🆕 Không có độ cao hợp lệ quá 0.3 s khi bay (ngoài tầm, nghiêng &gt; 30°, mất cảm biến)</td><td>LANDING hở vòng: ga 0.85 × hover, 5 s rồi tắt</td><td>RangeSource, FSM</td><td><span class="pill warn">hạ</span></td></tr>
+    <tr><td>🆕 Gần trần <code>h_max</code> = 2.5 m</td><td>Không cho lệnh lên nữa, giữ độ cao. Trần thấp hơn tầm ToF (4 m)</td><td>AltitudeController</td><td><span class="pill info">chặn</span></td></tr>
+    <tr><td>🆕 Ga tổng</td><td>Kẹp 0.1..0.9: không tắt hẳn motor khi đang bay, chừa 10% cho roll/pitch</td><td>AltitudeController</td><td><span class="pill info">chặn</span></td></tr>
+    <tr><td>Điều kiện arm chưa đủ</td><td>Từ chối arm, ghi lý do vào log</td><td>FSM</td><td><span class="pill info">chặn</span></td></tr>
+    <tr><td>Khởi động, khởi động lại</td><td>Luôn vào DISARMED, motor = 0</td><td>FSM</td><td><span class="pill info">chặn</span></td></tr>
+    <tr><td>Chương trình crash</td><td>Pi: ESC tự tắt khi không nhận lệnh (cần kiểm ESC). Gazebo: plugin giữ lệnh cũ, nên script test phải tự đặt motor = 0</td><td>ESC / script test</td><td><span class="pill warn">chưa đủ</span></td></tr>
+    <tr><td>Mọi sự cố trên phần cứng thật</td><td>Rút công tắc nguồn motor (loop key), không phụ thuộc Pi</td><td>phần cứng</td><td><span class="pill bad">cắt</span></td></tr>
+  </table></div>
+</section>
+
+<section>
+  <div class="sec-head"><span class="n">6</span><h2>Bảng tham số dự kiến</h2></div>
+  <div class="tablewrap"><table>
+    <tr><th>Tên</th><th>Giá trị</th><th>Đơn vị</th><th>Nguồn gốc</th></tr>
+    <tr><td><code>loop_rate</code></td><td class="num">200</td><td>Hz</td><td>theo tần số IMU</td></tr>
+    <tr><td><code>imu_timeout</code></td><td class="num">20</td><td>ms</td><td>ước lượng: 4 chu kỳ</td></tr>
+    <tr><td><code>mahony_kp</code>, <code>mahony_ki</code> (dưới đất)</td><td class="num">1.0, 0.05</td><td>1/s</td><td>giá trị thường dùng</td></tr>
+    <tr><td><code>mahony_kp_flight</code> (khi bay)</td><td class="num">0.05</td><td>1/s</td><td>đo trong Gazebo: Kp = 1.0 làm sai 13° khi nghiêng 20°</td></tr>
+    <tr><td><code>gyro_cal_s</code>, <code>gyro_cal_tau_s</code></td><td class="num">2, 1</td><td>s</td><td>chọn</td></tr>
+    <tr><td><code>accel_reject</code></td><td class="num">0.15</td><td>g</td><td>ước lượng</td></tr>
+    <tr><td><code>max_tilt_sp</code></td><td class="num">30</td><td>°</td><td>chọn: an toàn khi mới học</td></tr>
+    <tr><td><code>max_yaw_rate</code></td><td class="num">180</td><td>°/s</td><td>chọn</td></tr>
+    <tr><td><code>att_kp</code> roll/pitch</td><td class="num">4.5</td><td>1/s</td><td>giá trị mặc định ANGLE_P của ArduPilot</td></tr>
+    <tr><td><code>rate_kp/ki/kd</code> roll/pitch</td><td class="num">0.08 / 0.04 / 0.002</td><td>u/(rad/s)</td><td>chưa biết: đoán ban đầu, chỉnh trong Gazebo</td></tr>
+    <tr><td><code>rate_kp/ki</code> yaw</td><td class="num">0.15 / 0.02</td><td>u/(rad/s)</td><td>chưa biết</td></tr>
+    <tr><td><code>d_lpf</code></td><td class="num">40</td><td>Hz</td><td>dưới tần số Nyquist 100 Hz</td></tr>
+    <tr><td><code>i_limit</code></td><td class="num">0.3</td><td>u</td><td>ước lượng</td></tr>
+    <tr><td><code>idle_thrust</code></td><td class="num">0.05</td><td>0..1</td><td>chọn</td></tr>
+    <tr><td>🆕 <code>takeoff_stick</code></td><td class="num">0.5</td><td>−1..1</td><td>chọn; thay <code>takeoff_throttle</code>. Bỏ <code>throttle_rate</code></td></tr>
+    <tr><td>🆕 <code>climb_max</code>, <code>descent_max</code></td><td class="num">1.0, 0.7</td><td>m/s</td><td>chọn: chậm cho trong nhà</td></tr>
+    <tr><td>🆕 <code>alt_kp</code></td><td class="num">1.0</td><td>1/s</td><td>ước lượng (ArduPilot PSC_POSZ_P = 1.0)</td></tr>
+    <tr><td>🆕 <code>vz_kp</code>, <code>vz_ki</code>, <code>vz_i_limit</code></td><td class="num">0.3, 0.1, 0.2</td><td>ga/(m/s)</td><td>chỉnh trong Gazebo: 0.15 làm drone vọt 13 cm khi thả cần, 0.3 còn 7 cm</td></tr>
+    <tr><td>🆕 <code>range_offset_m</code></td><td class="num">0.10</td><td>m</td><td>ToF đọc chừng này khi đứng trên sàn (chiều cao chân). Drone thật: đo lại</td></tr>
+    <tr><td>🆕 <code>range_reject_m</code></td><td class="num">0.5</td><td>m</td><td>chọn: bỏ số đo nhảy (bàn ghế)</td></tr>
+    <tr><td>🆕 <code>range_max_tilt</code></td><td class="num">35</td><td>°</td><td>bay tay 2026-11-23: gạt chéo cho nghêng 41°, ToF bị bỏ, drone mất độ cao. Giờ giới hạn nghêng tổng 30° và ToF nhận tới 35°</td></tr>
+    <tr><td>🆕 <code>alt_max</code></td><td class="num">2.5</td><td>m</td><td>chọn: thấp hơn tầm ToF 4 m</td></tr>
+    <tr><td>🆕 <code>alt_tau</code></td><td class="num">0.5</td><td>s</td><td>ước lượng</td></tr>
+    <tr><td>🆕 <code>range_rate</code>, <code>range_max</code>, <code>range_noise</code></td><td class="num">50, 4.0, 0.01 + 1%</td><td>Hz, m, m</td><td>datasheet VL53L1X (chế độ long)</td></tr>
+    <tr><td>🆕 <code>range_timeout</code></td><td class="num">0.3</td><td>s</td><td>chọn: 15 mẫu</td></tr>
+    <tr><td>🆕 <code>land_h</code>, <code>land_vz</code>, <code>land_time</code></td><td class="num">0.10, 0.2, 1</td><td>m, m/s, s</td><td>chọn</td></tr>
+    <tr><td>🆕 <code>landing_descent</code></td><td class="num">0.5</td><td>m/s</td><td>chọn</td></tr>
+    <tr><td><code>stick_deadband</code></td><td class="num">5</td><td>%</td><td>chọn</td></tr>
+    <tr><td><code>tilt_fault</code></td><td class="num">60 / 0.1</td><td>° / s</td><td>đã chốt ở Phần 1</td></tr>
+    <tr><td><code>pilot_timeout</code></td><td class="num">0.5</td><td>s</td><td>đã chốt ở Phần 1</td></tr>
+    <tr><td><code>landing_thrust</code>, <code>landing_time</code></td><td class="num">0.85 × hover, 5</td><td>—, s</td><td>ước lượng; chỉ dùng khi mất cảm biến độ cao</td></tr>
+    <tr><td><code>arm_hold</code>, <code>auto_disarm</code></td><td class="num">1, 5</td><td>s</td><td>chọn</td></tr>
+    <tr><td><code>overrun</code></td><td class="num">10 ms × 5</td><td>—</td><td>ước lượng</td></tr>
+  </table></div>
+</section>
+
+<section>
+  <div class="sec-head"><span class="n">7</span><h2>Rủi ro và câu hỏi mở</h2></div>
+  <div class="tablewrap"><table>
+    <tr><th>Mảng</th><th>Rủi ro</th><th>Hướng xử lý</th><th>Mức</th></tr>
+    <tr><td>Mất dữ liệu</td><td><b>Tay cầm không dây không gửi gì khi cần đứng yên.</b> Vì vậy "lâu không có sự kiện" không có nghĩa là mất sóng. Nếu tắt tay cầm mà <code>js0</code> vẫn còn và giữ giá trị cũ, Pi không biết là đã mất.</td><td>Thử tắt tay cầm và ghi lại (lần trước chưa làm được). Nếu không phát hiện được: chỉ dùng tay cầm trong Gazebo và khi bay có dây buộc; bay tự do bắt buộc dùng RC có failsafe.</td><td><span class="pill bad">cao</span></td></tr>
+    <tr><td>Thời gian</td><td>Đọc BNO055 qua UART chặn ~1.6 ms trong chu kỳ 5 ms. BNO055 có thể trả lỗi khi đang bận.</td><td>Thử lại 1 lần, không được thì bỏ mẫu. Đo thời gian mỗi chu kỳ trên Pi. Nếu xấu, chuyển <code>ImuSource</code> sang thread riêng (B), lõi giữ nguyên.</td><td><span class="pill warn">vừa</span></td></tr>
+    <tr><td>Cảm biến</td><td>Chế độ fusion NDOF của BNO055 khoá băng thông gyro thấp.</td><td>Dùng chế độ AMG (đọc thô) và tự lọc bằng Mahony. Cần kiểm tra trên Pi rằng đọc được 200 Hz.</td><td><span class="pill warn">vừa</span></td></tr>
+    <tr><td>Độ cao</td><td>🆕 ToF đo sai trên sàn bóng, thảm đen, nắng chiếu, hoặc khi bay qua bàn ghế (độ cao "nhảy"). Gazebo không mô phỏng các lỗi này.</td><td>Bỏ mẫu nhảy quá 0.5 m so với dự đoán. Test trên drone thật với sàn đơn giản trước. Phải mua và gắn VL53L1X (I2C) trên drone thật.</td><td><span class="pill warn">vừa</span></td></tr>
+    <tr><td>Ước lượng</td><td>Khi bay, accel không thấy độ nghiêng. Bias gyro chưa trừ thì góc thật trôi ~0.4°/s mà ước lượng vẫn báo 0°.</td><td>Đã xử lý: hiệu chuẩn gyro trước khi arm, Kp thấp khi bay. Bias accel (~0.3°) vẫn còn, cần hiệu chuẩn accel trên drone thật.</td><td><span class="pill ok">đã xử lý</span></td></tr>
+    <tr><td>Đồng bộ</td><td>Thread log dùng chung ring buffer với vòng điều khiển.</td><td>Ring buffer 1 người ghi, 1 người đọc, không khoá; đầy thì bỏ bản ghi. Vòng điều khiển không bao giờ chờ log.</td><td><span class="pill ok">thấp</span></td></tr>
+    <tr><td>Lệnh lọt sau STOP</td><td>Một nhánh code gửi motor mà không qua cổng.</td><td>Kiểu <code>SafeCommand</code> chặn từ lúc biên dịch. KILL được xét đầu tiên mỗi chu kỳ.</td><td><span class="pill ok">thấp</span></td></tr>
+    <tr><td>Mô phỏng</td><td>Gazebo giữ lệnh motor cũ khi bộ điều khiển chết.</td><td>Script test đặt motor = 0 khi bộ điều khiển thoát và báo FAIL.</td><td><span class="pill ok">thấp</span></td></tr>
+    <tr><td>Phần cứng thật</td><td>Chưa chọn motor/ESC, nguồn Pi bị sụt áp.</td><td>Làm xong toàn bộ trong Gazebo trước. <code>MotorSink</code> thật viết khi có mã ESC. BEC 5 V ≥ 3 A trước khi bay.</td><td><span class="pill warn">chờ</span></td></tr>
+  </table></div>
+  <h3>Đã chốt ngày 2026-11-20</h3>
+  <ul>
+    <li><b>KILL</b> = nút L1.</li>
+    <li><s>Ga điều khiển theo tốc độ thay đổi.</s> Bỏ ngày 2026-11-20 sau lần bay tay vọt lên 5 km. Thay bằng <b>giữ độ cao (B)</b>: cần trái là vận tốc lên/xuống, thả cần thì đứng yên.</li>
+    <li>Còn mở: số thứ tự nút L1, dấu của trục yaw (<code>axis0</code>), và cách tay cầm báo mất sóng. Sẽ ghi bằng script tay cầm.</li>
+  </ul>
+</section>
+</div>

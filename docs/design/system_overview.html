@@ -1,0 +1,248 @@
+<title>Hệ thống drone_li4w</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Bố cục: một cột đọc ~70 ký tự, bảng và sơ đồ được rộng hơn, cuộn ngang trong khung riêng. Cùng bộ màu với bản thiết kế. */
+:root {
+  --bg: #f6f7f9; --surface: #ffffff; --fg: #18202b; --muted: #5b6676; --line: #d9dee6;
+  --accent: #1d5f8a; --accent-soft: #e3eef6;
+  --ok: #1f7a4d; --warn: #9a6100; --bad: #b3261e;
+  --ok-soft: #e4f3ea; --warn-soft: #fbf0dc; --bad-soft: #fbe6e4;
+  --font-display: "Be Vietnam Pro", "Segoe UI", system-ui, sans-serif;
+  --font-body: "Be Vietnam Pro", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #11161d; --surface: #18202a; --fg: #e3e8ef; --muted: #98a3b3; --line: #2b3542;
+  --accent: #6db3e0; --accent-soft: #1b2c3a;
+  --ok: #6fcf97; --warn: #f0b85a; --bad: #f28b82;
+  --ok-soft: #173126; --warn-soft: #3a2c12; --bad-soft: #3d1c1a; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #11161d; --surface: #18202a; --fg: #e3e8ef; --muted: #98a3b3; --line: #2b3542;
+  --accent: #6db3e0; --accent-soft: #1b2c3a;
+  --ok: #6fcf97; --warn: #f0b85a; --bad: #f28b82;
+  --ok-soft: #173126; --warn-soft: #3a2c12; --bad-soft: #3d1c1a; color-scheme: dark }
+
+body { background: var(--bg); color: var(--fg); font-family: var(--font-body); font-size: 15px; line-height: 1.6; }
+.page { max-width: 1040px; margin: 0 auto; padding-block: 32px 64px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: grid; gap: 44px; }
+.prose { max-width: 70ch; }
+.eyebrow { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+h1 { font-family: var(--font-display); font-size: clamp(26px, 4vw, 34px); line-height: 1.2; margin: 4px 0 8px; text-wrap: balance; }
+h2 { font-family: var(--font-display); font-size: 21px; margin: 0; text-wrap: balance; }
+h3 { font-size: 16px; margin: 18px 0 6px; }
+p { margin: 8px 0; }
+section { display: grid; gap: 12px; min-width: 0; }
+.sec-head { display: flex; align-items: baseline; gap: 10px; border-bottom: 1px solid var(--line); padding-bottom: 6px; }
+.sec-head .n { font-family: var(--font-mono); color: var(--accent); font-weight: 600; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-top: 18px; }
+.stat { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+.stat b { display: block; font-family: var(--font-mono); font-size: 22px; font-variant-numeric: tabular-nums; color: var(--accent); }
+.stat span { font-size: 13px; color: var(--muted); }
+.diagram, .tablewrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+.diagram { padding: 12px; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+tr:last-child td { border-bottom: none; }
+th { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 600; background: var(--bg); white-space: nowrap; }
+td.num { font-variant-numeric: tabular-nums; font-family: var(--font-mono); font-size: 13px; white-space: nowrap; }
+code, .mono { font-family: var(--font-mono); font-size: 13px; }
+td code { white-space: nowrap; }
+.note { font-size: 14px; color: var(--muted); }
+.pill { display: inline-block; font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 999px; white-space: nowrap; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.info { background: var(--accent-soft); color: var(--accent); }
+ol.cycle { margin: 0; padding: 0; list-style: none; display: grid; gap: 0; counter-reset: c; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+ol.cycle li { display: grid; grid-template-columns: 2.2em minmax(0, 1fr) auto; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--line); align-items: baseline; }
+ol.cycle li:last-child { border-bottom: none; }
+ol.cycle li::before { counter-increment: c; content: counter(c); font-family: var(--font-mono); color: var(--accent); font-weight: 600; }
+ol.cycle .where { font-family: var(--font-mono); font-size: 12px; color: var(--muted); white-space: nowrap; }
+@media (max-width: 560px) { ol.cycle li { grid-template-columns: 2.2em minmax(0, 1fr); } ol.cycle .where { grid-column: 2; } }
+.read { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+.read div { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+.read b { font-family: var(--font-mono); color: var(--accent); }
+.read p { margin: 4px 0 0; font-size: 14px; }
+a { color: var(--accent); }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+</style>
+
+<div class="page">
+
+<header>
+  <div class="eyebrow">drone_li4w · tổng quan hệ thống · 2026-11-23</div>
+  <h1>Hệ thống drone_li4w</h1>
+  <p class="prose">Bộ điều khiển bay quadcopter viết từ đầu bằng C++17, để học cách viết code điều khiển drone. Nó chạy trọn vòng trong Gazebo: đọc IMU và cảm biến độ cao, nhận lệnh từ tay cầm, giữ thăng bằng, giữ độ cao, xuất lực đẩy cho 4 motor. Bạn đã bay tay thành công. Bản chạy trên Raspberry Pi 4 thật chưa viết.</p>
+  <div class="stats">
+    <div class="stat"><b>2 182</b><span>dòng C++ chương trình (src/), thêm 963 dòng test</span></div>
+    <div class="stat"><b>79 / 79</b><span>unit test PASS, chạy dưới 1 s</span></div>
+    <div class="stat"><b>13 / 13</b><span>kịch bản bay Gazebo PASS, ~4 phút</span></div>
+    <div class="stat"><b>200 Hz</b><span>vòng điều khiển, nhịp theo IMU</span></div>
+    <div class="stat"><b>0 / 3</b><span>phần cứng thật đã nối: IMU, ToF, motor</span></div>
+  </div>
+  <p class="note">Sơ đồ chi tiết, công thức, bảng tham số và lý do từng quyết định: <code>docs/design/controller_architecture.html</code> (bản thiết kế 6). Trang này là bản tóm tắt cái đã build.</p>
+</header>
+
+<section>
+  <div class="sec-head"><span class="n">1</span><h2>Ba lớp, một hướng đi của dữ liệu</h2></div>
+  <p class="prose">Lõi thuật toán (<code>src/core/</code>) không biết nó đang chạy trong Gazebo hay trên Pi. Nó chỉ nói chuyện qua 5 interface trong <code>src/hal/interfaces.hpp</code>. Muốn lên Pi thật, ta viết bản Pi của các interface đó; lõi giữ nguyên. Mọi lệnh motor đều phải đi qua <code>SafetyGate</code>.</p>
+  <div class="diagram"><pre class="mermaid">
+flowchart LR
+  subgraph HAL_IN["HAL vào"]
+    IMU["ImuSource<br/>✅ gz · ⏳ pi BNO055 UART"]
+    RNG["RangeSource<br/>✅ gz · ⏳ pi VL53L1X I2C"]
+    PIL["PilotInput<br/>✅ tay cầm /dev/input/js0<br/>✅ kịch bản CSV"]
+  end
+  subgraph CORE["Lõi thuật toán · src/core · C++ thuần"]
+    EST["Mahony<br/>tư thế"]
+    AEST["Lọc bù bậc 3<br/>độ cao"]
+    FSM["State machine"]
+    ALT["Giữ độ cao<br/>P → PI"]
+    ATT["Góc P → tốc độ PID"]
+    MIX["Mixer Quad X"]
+    GATE["SafetyGate"]
+  end
+  MOT["MotorSink<br/>✅ gz · ⏳ pi CAN (chờ ESC)"]
+  IMU --> EST --> ATT
+  IMU --> AEST
+  RNG --> AEST --> ALT
+  EST --> AEST
+  PIL --> FSM
+  AEST --> FSM
+  FSM --> ALT --> MIX
+  FSM --> ATT --> MIX --> GATE --> MOT
+  FSM --> GATE
+  </pre></div>
+</section>
+
+<section>
+  <div class="sec-head"><span class="n">2</span><h2>Một chu kỳ 5 ms đi qua code thế nào</h2></div>
+  <p class="prose">Toàn bộ chu kỳ nằm trong <code>FlightLoop::step()</code>, file <code>src/core/flight_loop.cpp</code>. Đọc file này đầu tiên: nó là mục lục của cả hệ thống.</p>
+  <ol class="cycle">
+    <li><span>Chờ mẫu IMU. Đây là chỗ <b>duy nhất</b> được phép chặn. Trong Gazebo, lệnh này bước mô phỏng đúng 5 ms.</span><span class="where">flight_loop.cpp:25</span></li>
+    <li><span>Kiểm tra mẫu (NaN, quá dải, dt lạ), hiệu chuẩn gyro nếu đang DISARMED, cập nhật Mahony để có tư thế.</span><span class="where">:29–45</span></li>
+    <li><span>Dự đoán độ cao từ accel (đã xoay sang trục đất, trừ trọng lực).</span><span class="where">:46</span></li>
+    <li><span>Đếm chu kỳ trễ. 5 lần liên tiếp quá 10 ms là lỗi vòng lặp.</span><span class="where">:57–61</span></li>
+    <li><span>Có mẫu ToF mới (50 Hz) thì sửa độ cao. Đọc tay cầm, đổi sang lệnh.</span><span class="where">:66–71</span></li>
+    <li><span>State machine quyết định trạng thái. KILL được xét trước mọi luật.</span><span class="where">:74</span></li>
+    <li><span>Đang bay: cần trái → vận tốc đứng đặt → ga tổng. Cần phải → góc đặt → tốc độ quay đặt → mô-men.</span><span class="where">:94–109</span></li>
+    <li><span>Mixer trộn ga tổng và mô-men thành lực đẩy 4 motor, ưu tiên roll/pitch khi bão hoà.</span><span class="where">:110</span></li>
+    <li><span>SafetyGate cắt theo trạng thái (DISARMED = 0, ARMED = 5%), chặn NaN, rồi mới gửi motor.</span><span class="where">:119–120</span></li>
+    <li><span>Trả về một bản ghi; thread log ghi ra CSV mà không bao giờ làm vòng lặp chờ.</span><span class="where">main_sim.cpp</span></li>
+  </ol>
+</section>
+
+<section>
+  <div class="sec-head"><span class="n">3</span><h2>Bốn vòng điều khiển lồng nhau</h2></div>
+  <p class="prose">Mỗi vòng ngoài đặt mục tiêu cho vòng trong, và vòng trong phải nhanh hơn vòng ngoài. Đó là lý do có hai chuỗi: một chuỗi cho thăng bằng, một chuỗi cho độ cao. Hai chuỗi gặp nhau ở mixer.</p>
+  <div class="tablewrap"><table>
+    <tr><th>Vòng</th><th>Vào → ra</th><th>Kiểu</th><th>Tham số</th><th>File</th><th>Đo trong Gazebo</th></tr>
+    <tr><td>Độ cao</td><td>h đặt − h → v_z đặt</td><td>P</td><td class="num">alt_kp 1.0</td><td><code>altitude_controller</code></td><td>giữ ±2 cm, vọt 7 cm khi thả cần</td></tr>
+    <tr><td>Vận tốc đứng</td><td>v_z đặt − v_z → ga tổng</td><td>PI</td><td class="num">vz_kp 0.3, ki 0.1</td><td><code>altitude_controller</code></td><td>v_z 0.50 khi đặt 0.47 m/s</td></tr>
+    <tr><td>Góc</td><td>góc đặt − góc → tốc độ quay đặt</td><td>P</td><td class="num">att_kp 4.5</td><td><code>attitude_controller</code></td><td>roll 20° lên 90% sau 0.45 s</td></tr>
+    <tr><td>Tốc độ quay</td><td>ω đặt − ω → mô-men</td><td>PID</td><td class="num">0.08 / 0.04 / 0.002</td><td><code>rate_controller</code></td><td>không vọt lố (đỉnh 19.5°), trục kia ≤ 0.6°</td></tr>
+  </table></div>
+  <p class="note">Hai bộ ước lượng nuôi các vòng này: Mahony cho tư thế (<code>estimator</code>), lọc bù bậc 3 cho độ cao (<code>altitude_estimator</code>). Bộ điều khiển chỉ giỏi bằng bộ ước lượng: phần lớn lỗi khó nhất trong dự án nằm ở ước lượng, không ở PID.</p>
+</section>
+
+<section>
+  <div class="sec-head"><span class="n">4</span><h2>Bản đồ code</h2></div>
+  <div class="tablewrap"><table>
+    <tr><th>File</th><th>Làm gì</th><th>Ý chính để học</th><th>Test</th></tr>
+    <tr><td><code>core/math.hpp</code></td><td>Vec3, quaternion, Euler</td><td>Quaternion quay thân FRD → đất NED</td><td>test_math</td></tr>
+    <tr><td><code>core/types.hpp</code></td><td>Kiểu dữ liệu chung</td><td>Mỗi thứ có đơn vị và hệ trục ghi rõ</td><td>—</td></tr>
+    <tr><td><code>core/params.hpp</code></td><td>Mọi tham số, một chỗ duy nhất</td><td>Mỗi số có nhãn nguồn: chọn / ước lượng / chưa biết</td><td>test_config</td></tr>
+    <tr><td><code>core/estimator</code></td><td>Mahony + hiệu chuẩn gyro</td><td>Khi bay, accel không thấy độ nghiêng</td><td>test_estimator</td></tr>
+    <tr><td><code>core/altitude_estimator</code></td><td>Độ cao, v_z, bias accel</td><td>Ghép cảm biến nhanh-trôi với chậm-ổn định</td><td>test_altitude</td></tr>
+    <tr><td><code>core/altitude_controller</code></td><td>Cần trái → ga tổng</td><td>Tích phân tự học ga hover; trần 2.5 m</td><td>test_altitude</td></tr>
+    <tr><td><code>core/attitude_controller</code></td><td>Góc → tốc độ quay đặt</td><td>Vòng ngoài chỉ cần P</td><td>(qua kịch bản)</td></tr>
+    <tr><td><code>core/rate_controller</code></td><td>PID tốc độ quay</td><td>D trên giá trị đo, lọc 40 Hz, chống tích luỹ</td><td>test_rate_controller</td></tr>
+    <tr><td><code>core/mixer</code></td><td>Mô-men → 4 motor</td><td>Bảng dấu Quad X; bão hoà thì hy sinh yaw</td><td>test_mixer</td></tr>
+    <tr><td><code>core/pilot_mapper</code></td><td>Tay cầm → lệnh</td><td>Giới hạn nghiêng tổng, không từng trục</td><td>test_pilot_mapper</td></tr>
+    <tr><td><code>core/flight_state_machine</code></td><td>5 trạng thái, mọi luật an toàn</td><td>KILL trước, lỗi sau, luật trạng thái cuối</td><td>test_flight_state_machine</td></tr>
+    <tr><td><code>core/safety_gate</code></td><td>Cổng duy nhất ra motor</td><td>Chỉ nó tạo được <code>SafeCommand</code>: trình biên dịch chặn đường tắt</td><td>test_safety_gate</td></tr>
+    <tr><td><code>core/flight_loop</code></td><td>Một chu kỳ, nối mọi thứ</td><td>Chỉ một chỗ chặn</td><td>test_flight_loop</td></tr>
+    <tr><td><code>hal/gz/gz_world</code></td><td>IMU, ToF giả lập, motor, đồng hồ</td><td>Đổi trục FLU → FRD ở đây và chỉ ở đây; bước tất định</td><td>kịch bản Gazebo</td></tr>
+    <tr><td><code>hal/linux/joystick</code></td><td>Đọc /dev/input/js0</td><td>Không chặn; mở lại khi rút ra</td><td>bay tay</td></tr>
+    <tr><td><code>hal/fake/scripted_pilot</code></td><td>Kịch bản CSV → tay cầm giả</td><td>Test lặp lại được, có giả lập lỗi</td><td>kịch bản Gazebo</td></tr>
+    <tr><td><code>app/</code></td><td>Config, log, chương trình <code>drone_sim</code></td><td>Log qua ring buffer không khoá</td><td>test_config</td></tr>
+  </table></div>
+</section>
+
+<section>
+  <div class="sec-head"><span class="n">5</span><h2>An toàn, và cái gì chứng minh nó</h2></div>
+  <div class="tablewrap"><table>
+    <tr><th>Tình huống</th><th>Phản ứng</th><th>Chứng minh</th><th>Kết quả đo</th></tr>
+    <tr><td>Bấm KILL (L1)</td><td>Motor = 0 ngay chu kỳ đó</td><td>kịch bản <code>kill</code></td><td>chu kỳ đầu tiên, 0 ms</td></tr>
+    <tr><td>Mất IMU</td><td>FAULT, motor = 0</td><td><code>imu_loss</code></td><td>30 ms</td></tr>
+    <tr><td>Một motor chết</td><td>Lật quá 60° → FAULT</td><td><code>motor_fail</code></td><td>0.43 s</td></tr>
+    <tr><td>Mất tay cầm</td><td>Hạ 0.5 m/s, chạm đất thì tắt</td><td><code>link_loss</code></td><td>hạ 0.52 m/s, tắt ở 0.000 m</td></tr>
+    <tr><td>Mất cảm biến độ cao</td><td>Hạ hở vòng 5 s rồi tắt</td><td><code>range_loss</code></td><td>phát hiện sau 0.31 s</td></tr>
+    <tr><td>Bay lên trần</td><td>Chậm dần, dừng ở 2.5 m</td><td><code>ceiling</code></td><td>cao nhất 2.50 m</td></tr>
+    <tr><td>Arm khi chưa sẵn sàng</td><td>Từ chối, ghi lý do</td><td><code>arm_denied</code> + 8 unit test</td><td>không lần nào arm</td></tr>
+    <tr><td>Lệnh NaN</td><td>SafetyGate đặt motor = 0</td><td>test_safety_gate; xảy ra thật khi bay tay</td><td>motor giữ 0, không lao đi</td></tr>
+    <tr><td>Chương trình crash trên Pi</td><td>ESC phải tự tắt khi mất lệnh</td><td>chưa kiểm, cần chọn ESC</td><td><span class="pill warn">chưa có</span></td></tr>
+    <tr><td>Mọi sự cố trên drone thật</td><td>Rút công tắc nguồn motor</td><td>phần cứng</td><td><span class="pill warn">chưa lắp</span></td></tr>
+  </table></div>
+</section>
+
+<section>
+  <div class="sec-head"><span class="n">6</span><h2>Lỗi đã gặp và bài học</h2></div>
+  <p class="prose">Mỗi lỗi dưới đây được tìm thấy bằng chạy thật (kịch bản Gazebo hoặc bạn bay tay), và mỗi lỗi giờ có một test giữ nó không quay lại. Đây là phần đáng đọc nhất nếu mục tiêu là học.</p>
+  <div class="tablewrap"><table>
+    <tr><th>Triệu chứng</th><th>Nguyên nhân gốc</th><th>Cách sửa</th><th>Bài học</th></tr>
+    <tr><td>Drone nghiêng dần mà ước lượng vẫn báo 0°</td><td>Bias gyro ~0.4°/s, và khi bay accel không thấy độ nghiêng</td><td>Hiệu chuẩn gyro 2 s trước khi arm</td><td>Khi bay, chỉ gyro biết tư thế</td></tr>
+    <tr><td>Bước roll 20° thành 29°, đâm tường</td><td>Mahony Kp 1.0 kéo ước lượng về "thăng bằng" theo accel</td><td>Kp 0.05 khi bay, ngừng tích phân</td><td>Accel đo lực đẩy, không đo trọng lực</td></tr>
+    <tr><td>Gazebo đứng hình</td><td>Tem IMU nằm trên lưới 5 ms, chờ sai mẫu</td><td>Chờ mẫu mới hơn mẫu trước</td><td>Đồng bộ thời gian là một nửa mô phỏng</td></tr>
+    <tr><td>Arm xong 5 ms tự disarm</td><td>Đồng hồ "ga thấp" chạy từ lúc khởi động</td><td>Đếm thời gian trong từng trạng thái</td><td>Bộ đếm phải gắn với trạng thái</td></tr>
+    <tr><td>Drone vọt lên 5 km</td><td>Thả cần mà ga giữ 66% &gt; hover 50%, không có cảm biến độ cao</td><td>Thiết kế lại: giữ độ cao bằng ToF</td><td>Cần tự bật về giữa phải nghĩa là "đứng yên"</td></tr>
+    <tr><td>Không cất cánh được</td><td>Mẫu ToF đầu tiên là NaN, độ cao kẹt NaN</td><td>HAL và bộ ước lượng bỏ mẫu không phải số</td><td>Kiểm tra dữ liệu ở biên, cả trong mô phỏng</td></tr>
+    <tr><td>"Mất độ cao" khi gạt chéo</td><td>30° + 30° = nghiêng tổng 41° &gt; tầm ToF 30°</td><td>Giới hạn nghiêng tổng 30°, ToF tới 35°</td><td>Hai giới hạn phải nhất quán với nhau</td></tr>
+    <tr><td>Vượt trần tới 2.65 m</td><td>Chỉ dừng khi đã chạm trần</td><td>Giảm tốc từ trước khi tới trần</td><td>Hãm phanh cần quãng đường</td></tr>
+  </table></div>
+</section>
+
+<section>
+  <div class="sec-head"><span class="n">7</span><h2>Giới hạn còn lại</h2></div>
+  <div class="tablewrap"><table>
+    <tr><th>Giới hạn</th><th>Hậu quả</th><th>Hướng xử lý</th><th>Mức</th></tr>
+    <tr><td>Không có cảm biến vị trí ngang</td><td>Thả cần phải thì drone vẫn trượt; lần bay tay đâm tường vì vậy</td><td>Giảm <code>max_tilt_sp_deg</code> xuống 15°; sau này thêm optical flow (vd. PMW3901) để giữ vị trí</td><td><span class="pill bad">cao</span></td></tr>
+    <tr><td>Gazebo không có lực cản không khí</td><td>Trong sim drone trượt xa hơn thực tế</td><td>Thêm drag vào mô hình nếu cần cảm giác thật hơn</td><td><span class="pill info">thấp</span></td></tr>
+    <tr><td>ToF giả lập quá lý tưởng</td><td>Không có sàn bóng, thảm đen, nắng, bàn ghế</td><td>Test ToF thật trên sàn đơn giản trước</td><td><span class="pill warn">vừa</span></td></tr>
+    <tr><td>Tay cầm không báo mất sóng</td><td>Tắt tay cầm mà <code>js0</code> vẫn còn</td><td>Bay tự do phải dùng RC có failsafe</td><td><span class="pill bad">cao</span></td></tr>
+    <tr><td>Linux trên Pi không thời gian thực</td><td>Chu kỳ có thể trễ</td><td>Đo jitter trên Pi; kernel PREEMPT_RT nếu cần</td><td><span class="pill warn">vừa</span></td></tr>
+    <tr><td>PID mới chỉnh cho mô hình</td><td>Drone thật sẽ khác</td><td>Chỉnh lại khi có motor, khung, cánh thật</td><td><span class="pill warn">vừa</span></td></tr>
+  </table></div>
+</section>
+
+<section>
+  <div class="sec-head"><span class="n">8</span><h2>Bước tiếp theo: lên Pi</h2></div>
+  <p class="prose">Mỗi bước dưới đây chạm vào Pi hoặc phần cứng thật, nên tôi sẽ hỏi bạn trước từng lần.</p>
+  <div class="tablewrap"><table>
+    <tr><th>Bước</th><th>Việc</th><th>Cần gì</th><th>Trạng thái</th></tr>
+    <tr><td>6a</td><td>Build lõi trên Pi, chạy unit test</td><td>cài cmake, GTest</td><td><span class="pill info">sẵn sàng</span></td></tr>
+    <tr><td>6b</td><td><code>ImuSource</code> cho BNO055 qua UART, chế độ AMG 200 Hz</td><td>/dev/ttyAMA3 đã kiểm</td><td><span class="pill info">sẵn sàng</span></td></tr>
+    <tr><td>6c</td><td>Đo jitter vòng lặp chỉ với IMU, motor tắt</td><td>6b</td><td><span class="pill info">sẵn sàng</span></td></tr>
+    <tr><td>6d</td><td><code>RangeSource</code> cho VL53L1X qua I2C</td><td>mua và gắn cảm biến</td><td><span class="pill warn">chờ phần cứng</span></td></tr>
+    <tr><td>6e</td><td><code>MotorSink</code> qua CAN</td><td>chọn motor / ESC, giao thức của nó</td><td><span class="pill warn">chờ quyết định</span></td></tr>
+    <tr><td>6f</td><td>Nguồn: BEC 5 V ≥ 3 A, công tắc cắt nguồn motor</td><td>phần cứng</td><td><span class="pill warn">chờ phần cứng</span></td></tr>
+  </table></div>
+</section>
+
+<section>
+  <div class="sec-head"><span class="n">9</span><h2>Đọc code theo thứ tự nào</h2></div>
+  <div class="read">
+    <div><b>1 · flight_loop.cpp</b><p>Mục lục của cả hệ thống, 125 dòng.</p></div>
+    <div><b>2 · types.hpp, params.hpp</b><p>Dữ liệu chảy qua vòng lặp và mọi con số.</p></div>
+    <div><b>3 · rate_controller, mixer</b><p>Vòng trong cùng: làm sao 4 motor xoay được drone.</p></div>
+    <div><b>4 · estimator</b><p>Mahony, và vì sao bias gyro quan trọng.</p></div>
+    <div><b>5 · altitude_*</b><p>Ghép cảm biến và giữ độ cao, phần mới nhất.</p></div>
+    <div><b>6 · flight_state_machine</b><p>Mọi luật an toàn, đọc cùng test của nó.</p></div>
+  </div>
+  <p class="note">Mẹo: chạy một kịch bản rồi vẽ log, ví dụ <code>python3 tools/plot_log.py logs/scenarios/land.csv</code>, rồi đặt hình cạnh code. Mỗi đường trên hình là một biến trong <code>CycleRecord</code>.</p>
+</section>
+
+</div>

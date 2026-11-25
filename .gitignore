@@ -1,0 +1,6 @@
+build/
+build-*/
+logs/
+__pycache__/
+firmware_backup/
+.obsidian/workspace*.json
