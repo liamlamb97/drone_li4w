@@ -50,3 +50,6 @@ an toàn > khớp phần cứng thật > giữ vị trí chính xác > cảm gi�
 ## 7. Câu hỏi còn mở
 - Số nút R1 trên tay cầm chưa ghi lại. Mặc định là button7, suy ra từ L1 = 6, L2 = 8, R2 = 9. Sửa trong `config/flight.conf` sau khi bay thử.
 - Q2 (nút chuyển chế độ) người dùng để trống, đang dùng mặc định: có nút, R1, khởi động ở giữ góc.
+- **TC9, người dùng chốt 2026-11-25 (trả lời câu hỏi của giám khảo):** "giật" gồm cả hai điều kiện sau.
+  1. Bấm R1 khi cần phải ở giữa: trong 1 s sau đó góc nghiêng thay đổi ≤ 5°.
+  2. Bấm R1 khi đang gạt cần: góc đặt không nhảy quá 5° trong bất kỳ 0.1 s nào (đổi mượt, ≤ 50°/s). Tổng thay đổi được phép lớn.

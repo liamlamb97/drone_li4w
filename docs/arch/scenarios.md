@@ -3,7 +3,7 @@ tags: [drone_li4w, arch]
 ---
 # Kịch bản Gazebo + bộ chấm
 
-CSV 13 cột (r1, flow_fault). 11 kịch bản mới, sửa hover/kill. Mọi kịch bản kiểm thêm truth_lag và số bản ghi bị bỏ.
+CSV 13 cột (r1, flow_fault). 12 kịch bản mới (có flow_garbage_from_arm), sửa hover/kill. AT3 chấm ≤ 0.2 s; TC3 chấm t63 trực tiếp; TC6 điều kiện trước v ∈ [1.5, 1.7] m/s; phần chấm "giật" của TC9 CHỜ NGƯỜI DÙNG (F13). Mọi kịch bản kiểm thêm truth_lag và số bản ghi bị bỏ.
 
 Đáp ứng: [[TC1]] [[TC2]] [[TC3]] [[TC4]] [[TC5]] [[TC6]] [[TC7]] [[TC8]] [[TC9]] [[AT1]] [[AT2]] [[AT3]] [[AT4]]
 

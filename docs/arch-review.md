@@ -129,3 +129,60 @@ Không chặn cổng, ghi lại cho người dùng:
 - B: TC3–TC7, TC9, RB4 ⚠️, kèm chỉnh vật lý để vừa tiêu chí.
 
 Hướng đi: lấy A làm nền, ghép G1–G7 và sửa F1–F11, rồi chấm lại ở Vòng 2. Sau khi sửa, không còn RB nào bị vi phạm và không thấy lỗ an toàn nào chưa có cách xử lý.
+
+---
+
+## Vòng 2 (2026-11-25, bs-arch-reviewer, chấm độc lập)
+
+Đầu vào: `docs/goal.md`, `docs/architecture.md` (vòng 2, commit `7daf561`), `docs/probes.md`, code hiện có. Không đọc các vòng trước, không đọc `docs/arch-candidates/`.
+
+Đã kiểm khẳng định với code/PC: `CMakeLists.txt` dòng 11 (`option(DRONE_WITH_GZ…)`) và 15 (`add_compile_options(…-Werror…)`) đúng; `gen_model.py:201–202` đúng (`motorSpeedPubTopic`, slowdown 10 viết cứng); `gz_world.cpp:143` đúng (`omega_max·sqrt(t)`); `SafeCommand` có ctor private, chỉ `SafetyGate` tạo được, `MotorSink::write(const SafeCommand&)`; plugin `libgz-sim8-joint-state-publisher-system.so`, `multicopter-motor-model`, `odometry-publisher` có trong `/opt/ros/jazzy/opt/gz_sim_vendor/lib/gz-sim-8/plugins`; tổng khối lượng 1.498 − 0.33 + 0.19 = 1.358 kg khớp `params.yaml` hiện có.
+
+### Bảng chấm
+
+| ID | Điểm | Lý do |
+|---|---|---|
+| TC1 | ✅ | Mode 2, arm/KILL giữ nguyên; khởi động Angle; R1 = button7 không trùng 6/8/9 |
+| TC2 | ✅ | t_h = 0.40 tính có đơn vị; lint 3 nhãn cho toàn yaml + khối sim-v2; `check.sh` build plugin rồi kiểm |
+| TC3 | ⚠️ | Trễ là bộ lọc thật của motor plugin (1 kHz), RPM thật qua JointStatePublisher × slowdown đúng M3. Nhưng goal nói "đạt 63% **sau** `esc_tau_s`", còn §7.1 chỉ chấm độ dốc hồi quy, cố ý bỏ trễ thuần. Ước tính t₆₃ trực tiếp ≈ 31 ms vẫn trong ±6 ms, nên không phải nới thực tế, nhưng phải chấm cả t₆₃ (F15) |
+| TC4 | ✅ | Lực cản trong `PreUpdate` qua `AddWorldForce` (cùng cơ chế motor plugin dùng mỗi bước, không cộng dồn như M1), có phép thử ngược rơi tự do; v_lim có lực cản rotor cos²θ, θ̄ và Σ\|ω\| đo; phòng 300 m; không chỉnh vật lý |
+| TC5 | ⚠️ | Ngân sách 0.26/0.3 m sát ngưỡng; giả định v₀ ≤ 0.1 m/s lúc bấm R1 nhưng không có kiểm điều kiện trước. Đã ghi R5 + 3 hạt giống ở phần 5 → không chặn. Nên thêm kiểm `|v_true(t_sw)| ≤ 0.1 m/s` |
+| TC6 | ❌ | Ngân sách 1.1 m / 0.1 m ổn, nhưng điều kiện trước `v̄(12–13) = 1.5 ±0.2 m/s` chấp nhận lần chạy 1.3 m/s (quãng dừng nhỏ hơn ~25%) như "bay 1.5 m/s": nới tiêu chí (F14) |
+| TC7 | ✅ | `vel_max_xy` 2.0, deadband co giãn về 1 khi gạt hết (`pilot_mapper.cpp:11`); I bù lực cản; chéo 0.7071 → 1.96 m/s trong ±15% |
+| TC8 | ✅ | 13 CSV thêm `,0,0`, cột log thêm cuối, DictReader theo tên; kiểm thêm `truth_lag` chỉ siết, không nới; R4 (trễ ESC) xử lý bằng chỉnh PID, cấm hạ `esc.tau_s` |
+| TC9 | ❌ | "Giật ≤ 5°" bị định nghĩa bằng cửa sổ 0.15 s (slew 30°/s cho 4.5°), riêng hover có cửa sổ 1 s. Ở 2 lần đổi khi bay, cửa sổ ngắn chính là thứ làm PASS: lần 20 s (PosHold → Angle, cần giữ ry = 0.55) góc đặt đi từ ≈ 2° tới 0.526 × 30° ≈ 15.8°, tức ≈ 14° trong ≈ 0.47 s; lần 15 s (Angle → PosHold, trôi 1 m/s) Brake đòi a = vel_kp·1 = 2 m/s² ≈ 11.5°. Đây là định nghĩa thay ngưỡng mà §15 tự xếp "không chặn cổng"; chỉ người dùng được quyết (F13) |
+| RB1 | ⚠️ | Lõi thuần, lint include gz. Nhưng `sim_models.cpp` vào `drone_gz` (chỉ build khi `DRONE_WITH_GZ=ON`), trong khi `test_sim_models` và vòng FlowSim→NavEstimator ở `unit_tests`, và §9 hứa build `unit_tests` với GZ OFF: mâu thuẫn, link sẽ lỗi (F16) |
+| RB2 | ✅ | `FlightLoop` chỉ nhận Imu/Range/Flow/Pilot; `Truth` chỉ vào `Logger`; FlowSim dùng twist thật đúng vai cảm biến giả có nhiễu, bias, lượng tử, trễ; d trong lõi từ ToF |
+| RB3 | ✅ | ~1–2 µs/chu kỳ, không cấp phát; `bench_core` p99.9 ≤ 20 µs trên PC cho biên ~10× tới 0.2 ms |
+| RB4 | ⚠️ | Bảng §6 đủ cho phần lớn, nhưng tham số mới `truth_wait_s = 0.5` (GzOptions), kẹp Δ ≤ 0.05 s, lịch sử gyro 32 mẫu không nằm trong `params.hpp`/`params.yaml`/`hal.conf`, không có nhãn (F17) |
+| RB5 | ✅ | `thrust_to_rpm` duy nhất trong `SafetyGate` → `SafeCommand::rpm()`; `GzWorld::write` chỉ đọc rpm; lint cấm `sqrt` trong HAL; k_F = T_max/ω_max² nên T = t·T_max nhất quán |
+| RB6 | ✅ | Pin 0.19 kg [uoc_luong], cánh 0.254 m, `check_model` in tổng 1.358 ±0.01 kg |
+| AT1 | ✅ | KILL là luật 1 FSM, `SafetyGate` DISARMED → thrust 0, rpm 0 cùng chu kỳ; `esc_step` đi qua FSM thật; không còn đường lái motor né gate; `kill_poshold` kiểm `rpm_cmd = 0` |
+| AT2 | ✅ | `acc_max_xy` 26.5° → `limit_tilt` trong PosCtl → slew → `limit_tilt` lần cuối trong `FlightLoop` cho mọi chế độ FLYING (kẹp sau slew); LANDING = 0; chấm hypot ≤ 30° ở mọi kịch bản mới |
+| AT3 | ❌ | Cơ chế đúng: hạn theo tem cảm biến, chỉ một bộ đếm, FSM chạy trước khi tính góc đặt, không tự quay lại, khoá rác. Nhưng §7.4 chấm ≤ **0.215 s** trong khi goal là 0.2 s, và §15 không xin người dùng duyệt. Theo chính thiết kế, khoảng thời gian xấu nhất ≈ 0.185 s (Silent/LowQuality: tem nhận cuối ≤ t_lỗi − `latency_s` 0.02, cộng 0.2 + 0.005) và ≈ 0.11 s (Garbage: 10 lần trượt NIS), nên 15 ms dư là nới không cần thiết (F12) |
+| AT4 | ✅ | Luật cũ giữ, chạy trước luật chế độ; rời FLYING → Angle; có `link_loss_poshold`; mất độ cao → `NoAlt` → Angle trước LANDING |
+
+**Tổng: 12 ✅, 4 ⚠️, 3 ❌.**
+
+### Sơ đồ, truy vết, nhất quán
+
+- Đủ chuẩn: `flowchart LR` tổng thể, `flowchart TD` một chu kỳ, 3 `stateDiagram-v2` (FSM + chế độ, pha PosHold, NavEstimator), công thức có đơn vị (§4), bảng an toàn §5, bảng tham số có nguồn gốc §6, rủi ro §11, truy vết §9 đủ 19 ID.
+- Interface đủ cho coder: chữ ký, hệ trục (FRD/NED, FLU chỉ ở `src/hal/gz/`), đơn vị, bảng chủ sở hữu trạng thái §2.0. Ngoại lệ: chỗ build `sim_models` (F16).
+- Không thấy chỉnh vật lý để vừa tiêu chí (cấm hạ `esc.tau_s`, `flow.bias_rad_s`; không lực cản tuyến tính giả).
+- Lỗ an toàn chưa xử lý (không có trong bộ kịch bản): `NavEstimator` lấy luôn mẫu tốt **đầu tiên** sau `reset()` làm v̂. Nếu flow đã rác hằng số từ lúc arm, không có bước nhảy nào để cổng NIS bắt, nav hợp lệ, R1 được nhận và PosHold bay theo vận tốc giả (tới 26.5°). §4.2 tự thừa nhận rác hằng số không phân biệt được sau bước nhảy (F18).
+
+### Sửa bắt buộc
+
+| ID | Vấn đề | Cách sửa |
+|---|---|---|
+| F12 | AT3 chấm ≤ 0.215 s, goal là 0.2 s, không được người dùng duyệt | Chấm `mode = Angle` ≤ 0.2 s tính từ lúc bật lỗi cho cả 3 kịch bản. Nếu ngân sách xấu nhất (tem trễ + chu kỳ flow + chu kỳ vòng) có thể vượt, hạ `flow_timeout_s` (vd. 0.18 s, [chon]) thay vì nới ngưỡng. Thêm unit test thời hạn xấu nhất |
+| F13 | TC9: cửa sổ 0.15 s là cái làm 2 lần đổi khi bay PASS (≈ 14° và ≈ 11.5° trong < 0.5 s); §15 tự coi là "không chặn cổng" | Đưa định nghĩa "giật" lên người dùng quyết **trước** cổng (đây là làm rõ goal, không phải lựa chọn đo). Nếu không duyệt: chấm \|Δ góc\| ≤ 5° trên cả cửa sổ blend 0.5 s (và tilt thật 1 s) cho mọi lần đổi, hoặc định nghĩa giật là phần lệch so với quỹ đạo góc đặt mà chế độ mới tự đòi, và nói rõ trong bảng |
+| F14 | TC6: điều kiện trước 1.5 ±0.2 m/s cho phép chạy ở 1.3 m/s | Một phía: `v̄(12–13) ∈ [1.5, 1.7] m/s` (hoặc ≥ 1.5), ngược lại kịch bản không hợp lệ. Không thì quy đổi `s_stop` về 1.5 m/s theo v₀² |
+| F15 | TC3: chỉ chấm độ dốc hồi quy, bỏ trễ thuần, trong khi goal đo "đạt 63% sau τ" | Chấm thêm t₆₃ trực tiếp: từ tem dòng có bước `rpm_cmd` tới lúc `y` vượt 0.63 (nội suy tuyến tính giữa 2 mẫu 5 ms), trong `esc.tau_s` ±20%. Giữ hồi quy làm chẩn đoán |
+| F16 | `sim_models.cpp` nằm trong `drone_gz` (chỉ có khi GZ ON) nhưng test nằm ở `unit_tests` build với GZ OFF | Tách thư viện tĩnh `drone_sim_models` (không gz, cờ đầy đủ), luôn build; `drone_gz` và `unit_tests` link vào. Ghi vào §13 |
+| F17 | Tham số mới ngoài `params.*`/`hal.conf`: `truth_wait_s`, kẹp Δ 0.05 s, lịch sử gyro 32 mẫu (RB4) | Đưa `truth_wait_s` vào `hal.conf`/`params.yaml` có nhãn; đưa kẹp Δ và độ dài lịch sử vào `params.hpp` có nhãn (hoặc `static_assert` lịch sử ≥ (`flow.latency_s` + chu kỳ flow)/chu kỳ IMU) |
+| F18 | Rác hằng số có từ trước mẫu nhận đầu tiên lọt qua khởi tạo, PosHold bay theo vận tốc giả | Chỉ khởi tạo khi ARMED trên đất (thân đứng yên: \|v_meas\| ≤ ngưỡng, [chon]) hoặc kiểm nhất quán v_meas với tích phân accel trong `flow_min_updates` mẫu đầu; thêm biến thể `flow_garbage_from_arm` (fault 2 từ 0 s, R1 lúc 8 s phải bị từ chối) |
+
+### Kết luận Cổng 2: **KHÔNG ĐẠT**
+
+Có 3 ❌ (TC6, TC9, AT3). Cả 3 là định nghĩa đo nới ngưỡng goal, không phải lỗi cơ chế. Cộng thêm một lỗ an toàn chưa được xét (F18). Kiến trúc lõi (BodyDrag, đường RPM qua `SafetyGate`, NIS + khoá, chế độ trong FSM) vững; vòng sau chỉ cần sửa F12–F18, không cần đổi khối.
