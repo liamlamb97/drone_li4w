@@ -1,0 +1,6 @@
+{
+  "snapToObjects": true,
+  "snapToGrid": true,
+  "zoomBreakpoint": 0.02,
+  "defaultWheelBehavior": "pan"
+}

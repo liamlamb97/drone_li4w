@@ -1,5 +1,5 @@
 ---
-tags: [ung-vien]
+tags: [ung-vien, drone_li4w, loai]
 ---
 # Ứng viên B: bộ lọc Kalman ngang + vật lý nằm trong Gazebo
 

@@ -1,5 +1,5 @@
 ---
-tags: [ung-vien]
+tags: [ung-vien, drone_li4w, thang]
 ---
 # Ứng viên A: tối giản, các tầng lồng nhau, vật lý giả nằm cả trong HAL
 
