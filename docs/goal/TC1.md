@@ -1,5 +1,6 @@
 ---
 tags:
+  - drone_li4w
   - chua-dat
 ---
 # TC1: Vẫn bay bằng tay cầm

@@ -1,5 +1,6 @@
 ---
 tags:
+  - drone_li4w
   - chua-dat
 ---
 # TC6: Dừng khi thả cần

@@ -13,3 +13,13 @@ Các tham số dưới đây còn `[uoc_luong]`, cần đo trên phần cứng t
 - `esc_tau_s`: đo bằng Motor Profiler hoặc thử trên bàn.
 - Hệ số cản thân drone.
 - Nhiễu và tần số của optical flow: lấy theo datasheet PMW3901.
+
+## Kết quả đo M1–M3 (2026-11-25, trên PC)
+
+Hai ứng viên kiến trúc nêu 3 điều chưa biết. Cả 3 đã đo bằng `sim/probe/probe_gz.py`: tự bật server Gazebo không giao diện, chỉ đặt tư thế và lực, không đụng phần cứng thật.
+
+| # | Câu hỏi | Kết quả đo | Hệ quả kiến trúc |
+|---|---|---|---|
+| M1 | Gửi wrench `persistent` lặp lại mỗi chu kỳ thì lực được thay thế hay cộng dồn? | **Cộng dồn.** Lần gửi thứ 2 làm gia tốc tăng từ 5.6 lên 14.7 m/s². Gửi `wrench/clear` xong gia tốc vẫn còn. | **Không áp lực cản từ HAL qua apply-link-wrench được.** Lực cản thân phải tính trong vòng vật lý, bằng một plugin gz-sim riêng (hướng của ứng viên B). |
+| M2 | `twist` trong odometry thuộc hệ nào? | **Hệ thân FLU.** Quay yaw 90° rồi đẩy theo +x của world thì `v.y` của thân là −0.25 m/s. | Flow giả lập và log vận tốc thật phải xoay twist từ hệ thân sang hệ world bằng quaternion của pose. |
+| M3 | Topic `motor_speed/<i>` báo rad/s thật không? | **Topic này không tồn tại.** Plugin motor của gz-sim 8 không phát `motorSpeedPubTopic`. | Muốn đo tốc độ rotor cho TC3 thì thêm plugin `joint-state-publisher` (có sẵn). Vận tốc khớp rotor đã bị chia cho `rotorVelocitySlowdownSim` (= 10), nên phải nhân lại. |

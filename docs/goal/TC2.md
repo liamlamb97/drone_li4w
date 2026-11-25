@@ -1,5 +1,6 @@
 ---
 tags:
+  - drone_li4w
   - chua-dat
 ---
 # TC2: Mô hình 3S + 1045

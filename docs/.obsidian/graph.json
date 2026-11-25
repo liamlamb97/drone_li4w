@@ -1,54 +1,22 @@
 {
-  "showTags": false,
+  "collapse-filter": false,
+  "search": "tag:#drone_li4w",
+  "showTags": true,
   "showAttachments": false,
   "hideUnresolved": false,
   "showOrphans": true,
-  "showArrow": true,
-  "textFadeMultiplier": 0,
-  "nodeSizeMultiplier": 1.1,
+  "collapse-color-groups": true,
+  "colorGroups": [],
+  "collapse-display": false,
+  "showArrow": false,
+  "textFadeMultiplier": 3,
+  "nodeSizeMultiplier": 1,
   "lineSizeMultiplier": 1,
-  "colorGroups": [
-    {
-      "query": "tag:#fail OR tag:#chua-dat OR tag:#loai",
-      "color": {
-        "a": 1,
-        "rgb": 14233637
-      }
-    },
-    {
-      "query": "tag:#cho-quyet",
-      "color": {
-        "a": 1,
-        "rgb": 12919327
-      }
-    },
-    {
-      "query": "tag:#cho-phan-cung",
-      "color": {
-        "a": 1,
-        "rgb": 15898880
-      }
-    },
-    {
-      "query": "tag:#dang-lam",
-      "color": {
-        "a": 1,
-        "rgb": 1733608
-      }
-    },
-    {
-      "query": "tag:#pass OR tag:#dat OR tag:#xong OR tag:#thang",
-      "color": {
-        "a": 1,
-        "rgb": 2002494
-      }
-    },
-    {
-      "query": "path:obs",
-      "color": {
-        "a": 1,
-        "rgb": 9647334
-      }
-    }
-  ]
+  "collapse-forces": false,
+  "centerStrength": 0.518713248970312,
+  "repelStrength": 10,
+  "linkStrength": 1,
+  "linkDistance": 250,
+  "scale": 0.2962962962962963,
+  "close": true
 }

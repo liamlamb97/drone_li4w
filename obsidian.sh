@@ -1,0 +1,1 @@
+! nohup ~/Downloads/Obsidian-1.15.1.AppImage >/dev/null 2>&1 &

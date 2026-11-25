@@ -1,11 +1,11 @@
 {
-  "showTags": false,
+  "showTags": true,
   "showAttachments": false,
   "hideUnresolved": false,
   "showOrphans": true,
   "showArrow": true,
-  "textFadeMultiplier": 0,
-  "nodeSizeMultiplier": 1.1,
+  "textFadeMultiplier": -3,
+  "nodeSizeMultiplier": 1.3,
   "lineSizeMultiplier": 1,
   "colorGroups": [
     {

@@ -1,5 +1,6 @@
 ---
 tags:
+  - drone_li4w
   - xong
   - loi
 ---
