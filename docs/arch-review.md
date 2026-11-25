@@ -186,3 +186,57 @@ Hướng đi: lấy A làm nền, ghép G1–G7 và sửa F1–F11, rồi chấm
 ### Kết luận Cổng 2: **KHÔNG ĐẠT**
 
 Có 3 ❌ (TC6, TC9, AT3). Cả 3 là định nghĩa đo nới ngưỡng goal, không phải lỗi cơ chế. Cộng thêm một lỗ an toàn chưa được xét (F18). Kiến trúc lõi (BodyDrag, đường RPM qua `SafetyGate`, NIS + khoá, chế độ trong FSM) vững; vòng sau chỉ cần sửa F12–F18, không cần đổi khối.
+
+---
+
+## Vòng 3 (2026-11-25, bs-arch-reviewer, chấm độc lập)
+
+Đầu vào: `docs/goal.md` (đã khoá, gồm định nghĩa TC9 ở §7), `docs/architecture.md` (commit `cfb4bc8`), `docs/probes.md` (M1–M3). Đã đối chiếu code: `safety_gate.{hpp,cpp}`, `flight_loop.cpp`, `pilot_mapper.cpp`, `scripted_pilot.cpp` (dấu `ry` → `stick_fwd` khớp), `params.hpp` (`range_offset_m` 0.10 ≥ `flow_min_range_m` 0.08, nên khởi tạo trên đất được; `gyro_still_rad_s` đã có), `gen_model.py:201–202`, `CMakeLists.txt:11/15` (đúng như §2.4), 13 CSV cũ. Không chạy Gazebo.
+
+### Chấm từng ID
+
+| ID | Điểm | Lý do |
+|---|---|---|
+| TC1 | ✅ | Mode 2, L1 = KILL giữ nguyên; khởi động Angle; R1 = button7 không trùng nút cũ (6/8/9) |
+| TC2 | ✅ | Hover 0.40 tính từ m = 1.358 kg, T_max 8.3 N; lint 3 nhãn cho yaml và khối sim-v2; `check.sh` build plugin |
+| TC3 | ✅ | τ đặt thẳng vào bộ lọc 1 kHz của `MulticopterMotorModel`, RPM thật lấy qua JointStatePublisher × slowdown (M3), chấm t₆₃ trực tiếp gồm trễ thuần, ±20% đúng goal |
+| TC4 | ✅ | Lực cản trong `PreUpdate` (tránh M1), CdA 0.04 m² không chỉnh, công thức chấm gồm lực cản rotor cos²θ, θ̄ và Σ\|ω\| đo; phòng 300 m đủ |
+| TC5 | ⚠️ | Định nghĩa "chỗ thả" không nới. Nhưng ngân sách §4.2/§7.2 sai: `bias_rad_s` cộng vào **cả 2 trục** (§2.6) mà chấm bằng hypot → bias ≈ 0.14 m, nhiễu ≈ 0.04 m, tổng ≈ 0.31 m > 0.3 m. R5 ghi số sai (F23) |
+| TC6 | ✅ | Ngân sách 1.1–1.3 m < 1.5 m, vọt ngược ≈ 0.1 m; điều kiện trước một phía [1.5, 1.7] m/s không nới |
+| TC7 | ✅ | `vel_max_xy` 2.0, deadband đã co giãn nên gạt hết = 1; kiểm cả góc đặt và nghiêng thật ≤ 30° |
+| TC8 | ⚠️ | Rủi ro R4 (trễ ESC 30 ms mất pha) đã ghi, cấm hạ `esc.tau_s`, kiểm bằng 13 kịch bản cũ với ngưỡng cũ ở phần 5. Được qua cổng |
+| TC9 | ✅ | Dải yên 3.5°/1 s (đk 1) và slew vector 30°/s tới khi bám kịp (đk 2, ≤ 3.5° mỗi 0.1 s) đúng định nghĩa người dùng; đo bằng vector, chặt hơn goal |
+| RB1 | ✅ | Lõi thuần, `FlowSim` trong `src/hal/gz/` không include gz, plugin ở `sim/plugins/`; `lint_core_pure` |
+| RB2 | ✅ | `FlightLoop` chỉ nhận Imu/Range/Flow/Pilot; `Truth` chỉ vào `Logger` (code hiện tại: `main_sim.cpp:128`); khởi tạo dùng gyro, không dùng v thật |
+| RB3 | ✅ | Ước tính 1–2 µs, không cấp phát; `bench_core` p99.9 ≤ 20 µs trên PC (biên 10× so với 0.2 ms) |
+| RB4 | ✅ | Bảng §6 đủ nhãn; `hal.conf` sinh từ yaml; `check_model.py` kiểm số trùng |
+| RB5 | ✅ | `thrust_to_rpm` duy nhất trong `SafetyGate`, sink chỉ đọc `rpm()`, xoá `sqrt` ở HAL; khớp `requirements.md` (lệnh RPM) |
+| RB6 | ✅ | Pin 0.19 kg, cánh 0.254 m; `check_model` in tổng khối lượng |
+| AT1 | ✅ | KILL thắng trong FSM → DISARMED → `SafetyGate` trả thrust 0 và rpm 0 cùng chu kỳ; không có overload né cổng |
+| AT2 | ✅ | `acc_max_xy` 26.5°, `limit_tilt` trong PosCtl, blender là tổ hợp lồi trong đĩa 30°, `limit_tilt` cuối ở mọi chế độ; hypot(φ, θ) ≥ nghiêng thật |
+| AT3 | ❌ | (a) §8 `flow_loss`, `flow_garbage` (và `flow_lowq` "như `flow_loss`") vẫn chấm **≤ 0.215 s**, nới ngưỡng 0.2 s của goal, trái §7.4 và §14b F12 (F19). (b) Blender bật dải yên cả khi FlowLost/FlowLocked: thả cần thì góc đặt bị giữ trong 3.5° quanh góc PosHold cũ (tới ≈ 26° lúc Brake) suốt 1 s, rồi slew thêm ≈ 0.8 s. Không phải "giữ góc như hiện nay", và không có rủi ro hay kịch bản nào bắt được, vì `flow_loss` gây lỗi lúc hover (F20) |
+| AT4 | ✅ | Luật cũ giữ nguyên; rời FLYING → Angle; NoAlt làm nav hết hạn trước LANDING 0.3 s |
+
+Tổng: **16 ✅, 2 ⚠️, 1 ❌**.
+
+### Soi riêng
+- **Né SafetyGate / KILL:** không thấy. `check_model.py` lái motor trực tiếp nhưng chỉ trong Gazebo không giao diện, không phải đường điều khiển bay.
+- **Chỉnh vật lý:** không thấy. CdA, `rotor_drag_coefficient` và τ là số có nguồn; R4 và R5 cấm hạ số để vừa.
+- **Định nghĩa đo nới ngưỡng:** có một chỗ (AT3 0.215 s ở §8), xem F19.
+- **Sơ đồ:** có đủ flowchart LR, TD, 3 stateDiagram-v2, công thức có đơn vị, bảng an toàn, bảng tham số và rủi ro. Nhưng §3.1 thiếu `SetpointBlender` và lần `limit_tilt` cuối (PC/MAP → ATT vẽ thẳng), mâu thuẫn §2.12 và §3.2 (F22).
+- **Truy vết:** đủ 19 ID.
+- **Mâu thuẫn nội bộ:** R2 ghi "TC3 dùng hồi quy nên miễn nhiễm với trễ thuần" và §14 F2 ghi "bộ chấm dùng hồi quy G3", trái §7.1/F15 (F21).
+
+### Danh sách sửa bắt buộc
+
+| # | ID | Vấn đề | Cách sửa |
+|---|---|---|---|
+| F19 | AT3 | §8 dòng `flow_loss` (l.1025) và `flow_garbage` (l.1026) chấm "≤ 0.215 s"; `flow_lowq` thừa hưởng qua "Như `flow_loss`" | Đổi cả ba thành "`mode = Angle` ≤ 0.2 s tính từ chu kỳ bật lỗi (§7.4)". Không có cộng thêm |
+| F20 | AT3, TC9 | Dải yên 1 s áp cả cho FlowLost/FlowLocked (§2.9b l.425/450, §2.12 l.499, §5 l.863). Goal §7 đk 1 chỉ nói về **bấm R1**. Dải yên làm chậm việc về thăng bằng khi mất cảm biến | `start(t, last_roll, last_pitch, quiet)` với `quiet = centred && event ∈ {PilotToPosHold, PilotToAngle}`. Khi lui vì lỗi thì không có dải yên. Nếu giữ slew thì ghi số (≤ 30°/s, xấu nhất 26.5° → 0 trong ≈ 0.9 s) vào bảng an toàn và một rủi ro mới. Thêm kịch bản (hoặc biến thể `pos_stop`) bật `flow_fault = 1` giữa lúc Brake mạnh (≈ 13.2 s), kiểm góc đặt về góc cần đòi trong thời gian đã ghi. Thêm ca này vào `test_setpoint_blender` và `test_flight_loop` |
+| F21 | TC3 | R2 và §14 F2 còn nói chấm bằng hồi quy, miễn nhiễm trễ thuần | Sửa R2: trễ thuần tính vào t₆₃, ngân sách ≈ 1 ms trong dải ±6 ms, `cmd_settle_us` bảo đảm lệnh tới trước bước, hồi quy chỉ để chẩn đoán. Ghi chú F2 là đã thay bằng F15 |
+| F22 | sơ đồ, interface | §3.1 thiếu `SetpointBlender` và `limit_tilt` cuối. Luật chế độ §2.11 không loại trừ nhau: FlowLost (luật 2) và sườn R1 (luật 3) cùng chu kỳ thì `RefusedNoFlow` ghi đè `FlowLost`, mất lý do AT3 trong log. Bảng chủ sở hữu §2.0 thiếu trạng thái khởi tạo của `NavEstimator` (bộ gom mẫu init, cờ đã khởi tạo, `last_fix_t_`). stateDiagram của NavEstimator thiếu nhánh "đã cất cánh mà chưa khởi tạo" (`NotInit`) | Thêm nút BLEND (PC/MAP → BLEND → limit_tilt → ATT, FSM `mode_event` → BLEND) vào §3.1. Ghi luật 2 thắng và `return` trước luật 3 trong cùng chu kỳ, kèm unit test. Bổ sung bảng §2.0 và trạng thái `NotInit` |
+| F23 | TC5 | Ngân sách §4.2 (l.783) và §7.2 (l.974) tính bias 0.10 m và nhiễu 0.03 m **mỗi trục**, nhưng bias cộng vào cả hai trục và chấm bằng hypot. Đúng ra ≈ 0.14 + 0.04 + 0.08 + 0.05 ≈ 0.31 m > 0.3 m. `v₀ ≤ 0.1 m/s` lúc vào PosHold không được kiểm | Tính lại ngân sách theo hypot (hoặc theo RSS, ghi rõ cách cộng). Sửa R5 cho đúng số và nói rõ đây là rủi ro sát ngưỡng, kiểm bằng 3 hạt giống ở phần 5. Bộ chấm `pos_hold` kiểm `\|v_true(t_sw)\| ≤ 0.1 m/s` như điều kiện trước. **Không** hạ `flow.bias_rad_s` |
+
+### Kết luận Cổng 2 (vòng 3): **KHÔNG ĐẠT**
+
+AT3 là ❌: định nghĩa đo ở §8 nới ngưỡng, và blender làm chậm việc lui an toàn. TC5 ⚠️ chưa đủ điều kiện qua cổng vì rủi ro R5 ghi số sai. TC8 ⚠️ được qua cổng (R4 đã ghi, có cách kiểm ở phần 5). Sửa F19–F23 rồi chấm lại. Không cần đo thêm và không cần sửa goal.
