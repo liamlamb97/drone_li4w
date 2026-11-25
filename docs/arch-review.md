@@ -304,3 +304,85 @@ Tổng: **17 ✅, 1 ⚠️ (TC5), 1 ❌ (AT3).**
 ### Kết luận
 
 **Cổng 2: KHÔNG ĐẠT.** AT3 ❌ vì F25 (lỗ an toàn: rác sau im lặng được nhận, PosHold bay đi không tự lui). TC5 ⚠️ có ghi rủi ro, nhưng phải sửa F24 để ngân sách và hợp đồng khớp nhau. Còn lại 17 ID ✅ ở mức thiết kế. Không thấy đường tới motor ngoài `SafetyGate`, không thấy chỉnh vật lý, không thấy định nghĩa đo nào nới ngưỡng.
+
+## Vòng 5
+
+Giám khảo độc lập (bs-arch-reviewer), 2026-11-26. Chấm `docs/architecture.md` ở commit `54700f8`, theo `docs/goal.md` (gồm TC9 ở §7) và `docs/probes.md`. Không dùng các mục phản hồi (§14–§14e) làm lý do. Số dòng dưới đây là của `architecture.md`. Script kiểm số: `scratchpad/judge5/{nis_sim.py,bound.py,det.py}` (ngoài repo).
+
+### Bảng chấm
+
+| ID | Chấm | Lý do |
+|---|---|---|
+| TC1 | ✅ | Mode 2, arm, KILL giữ nguyên. Khởi động và mỗi lần arm ở Angle (146, 548, 560). Kiểm ở 13 kịch bản cũ và `mode_switch` (1469). |
+| TC2 | ✅ | Hover t_h = 1.358·9.81/(4·8.3) = 0.40, trong 0.35–0.65 (1146; tự tính lại khớp). Lint 3 nhãn (391–393). `hover` chấm ga (1376). |
+| TC3 | ✅ | τ của plugin = `esc.tau_s` (297). t₆₃ đo trực tiếp, gồm trễ thuần, ±20% (1275). Không nới. |
+| TC4 | ✅ | Lực cản trong `PreUpdate`, đúng M1 (86, 244–293). Tự tính lại: k_r = 0.169, v_lim = 9.18 m/s, τ_v = 2.23 s (1138). CdA 0.04 không hạ. |
+| TC5 | ✅ | Chỗ thả = vị trí thật ở chu kỳ PosHold đầu, cửa sổ 30 s, không dời mốc (1281–1283). Ngân sách tự tính lại: σ mỗi trục √(0.030² + 0.037²) = 0.048 m; Rayleigh 95% = 2.45σ = 0.117 m; tất định 0.005 + 0.01 + 0.075 + 0.05 = 0.14 m; tổng 0.26 m < 0.3 m (1288–1305). Cộng tất định thẳng theo độ lớn là chặn trên, đúng. Biên mỏng đã ghi ở R5, có 3 hạt giống ở phần 5 và 20 hạt giống closed-loop (1380, 1451, 1514). |
+| TC6 | ✅ | Quãng dừng ≈ 1.1 m, vọt ngược ≈ 0.1 m (1109). Điều kiện trước một phía [1.5, 1.7] m/s, không quy đổi (1343). Không dựa vào lực cản. |
+| TC7 | ✅ | 2.0 m/s ±15% theo tốc độ thật trung bình 2 s cuối (1344). `scale_err` 2% chỉ lệch ≈ 0.04 m/s. Nghiêng kẹp 30° (1158). |
+| TC8 | ✅ | 13 kịch bản cũ chỉ thêm `,0,0`, ngưỡng cũ (1378). Hiệu chuẩn flow không phải điều kiện arm (447, 910). Nav không khởi tạo ở kịch bản cũ, nên bộ phát hiện bước nhảy không chạy ở đó (1354). |
+| TC9 | ✅ | Đúng hai điều kiện ở goal §7. Đk 1: dải 3.5° quanh sp0 trong 1 s khi bấm R1, chấm bằng góc **thật** dạng vector ≤ 5° (514, 1314). Đk 2: slew 30°/s = 3° mỗi 0.1 s, xấu nhất 3.5° < 5°, chấm mọi cặp mẫu cách ≤ 0.1 s (515, 1315). Tổng thay đổi lớn vẫn tới đích (`blend_active = 0`). Không nới. |
+| RB1 | ✅ | Lõi thuần, `lint_core_pure` (1454). `FlowSim` ở `src/hal/gz/sim_models.*`, plugin ở `sim/plugins/` (89, 319). |
+| RB2 | ✅ | `Truth` chỉ vào Logger (185, 116, 1479). Hiệu chuẩn bias flow chỉ dùng `FlowSample`, gyro, độ cao ước lượng, trạng thái FSM (447, 909). Khởi tạo đặt v̂ = 0 theo trạng thái "đứng yên trên đất" do lõi tự suy, không đọc v thật (879). Điều kiện trước dùng v thật chỉ ở bộ chấm (1284). |
+| RB3 | ✅ | ≈ 1–2 µs mỗi chu kỳ, không cấp phát; `bench_core` (1491–1502). |
+| RB4 | ✅ | Mọi tham số mới có nhãn, gồm `flow_jump_max_rad_s`, `flow_gap_min_d_m`, `kGyroHist` (1191–1229). |
+| RB5 | ✅ | `thrust_to_rpm` chỉ gọi trong `SafetyGate`; HAL chỉ đọc `rpm()`; lint cấm `sqrt` ở `gz_world.cpp` (200–225, 1456). |
+| RB6 | ✅ | Pin 0.19 kg, cánh 0.254 m, tổng 1.358 kg (1235, 1238, 1261). |
+| AT1 | ✅ | KILL ở luật 1 của FSM, `thrust = 0` và `rpm = 0` trong chu kỳ bấm (1156). `SafeCommand` chỉ `SafetyGate` tạo được (211–225, 1157). Đường `check_model.py` gửi `Actuators` thẳng là công cụ kiểm mô hình trên server riêng, có chốt chặn trong `check.sh` (1457). |
+| AT2 | ✅ | `acc_max_xy` 26.5°, `limit_tilt` trong PosCtl và lần cuối trong FlightLoop. Blender là tổ hợp lồi trong nón (516, 1158). |
+| AT3 | ⚠️ | Thời hạn ≤ 0.2 s đúng chữ goal, không cộng thêm (1327–1336). Các kịch bản AT3 đều thiết kế đúng. Nhưng lập luận an toàn có lỗi số: cổng NIS **không** bắt rác ở d = 0.2 m như 973, 1039, 1066 khẳng định. Vùng chưa chứng minh vì vậy rộng hơn chỗ đã ghi, và vùng này FlowSim sinh được nhưng không có kiểm ở phần 5, không có trong §15.10. Xem "Soi riêng" và F26. |
+| AT4 | ✅ | Luật cũ giữ nguyên; rời FLYING thì về Angle (1170–1173, 1487). |
+
+Tổng: 18 ✅, 1 ⚠️, 0 ❌.
+
+### Soi riêng
+
+**Đường tới motor và KILL.** Không có đường nào tránh `SafetyGate` trong `main_sim`/`main_pi`. Code hiện tại chỉ ghi motor ở `flight_loop.cpp:120` (`motors_.write(cmd)`), và `SafeCommand` có ctor private (`safety_gate.hpp:17`). KILL đạt (1156).
+
+**Chỉnh vật lý hay cảm biến giả cho vừa.** Không thấy. Bias flow 0.003 giữ nguyên (1253). Nhiễu 0.05 giữ nguyên. τ = 30 ms không hạ (1513). CdA 0.04 giữ nguyên, không có lực cản tuyến tính giả. Dạng rác giữ là bước, không đổi để né ramp (1074).
+
+**Định nghĩa đo có nới ngưỡng không.** Không. AT3 ≤ 0.2 s (1327). TC5 dùng vị trí thật, gốc ở t_sw (1281–1283). TC6 điều kiện trước một phía (1343). TC7 ±15% (1344). TC9 đúng hai điều kiện của goal, đk 1 còn chặt hơn (góc thật dạng vector) (1314–1315).
+
+**RB2.** Đạt. Không chỗ nào của lõi, kể cả hiệu chuẩn và khởi tạo, đọc vị trí hay vận tốc thật.
+
+**AT3, kiểm bằng số.** Dạng lỗi FlowSim sinh ra: im lặng, chất lượng thấp, rác bước +2.5 rad/s trên trục x (321–332).
+
+| Cơ chế | Kết quả tự kiểm | Đánh giá |
+|---|---|---|
+| Thời hạn (im lặng, chất lượng thấp) | 0.18 + 0.005 = 0.185 s < 0.2 s, với mọi `latency_s` (1332) | Đúng |
+| Khoá im lặng 1 s | Chặn ca "im lặng dài rồi rác" ở mọi d (971) | Đúng |
+| Bộ phát hiện bước nhảy | Tự tính lại bảng B(d): khớp ±0.01 (E1 ở d = 0.12: 1.16; E2 ở d = 1.1: 1.03; E3 ở 1.1: 1.22). Sàn F = 0.884; bất đẳng thức `check_model` 1.19 ≤ 1.25 ≤ 1.31 đúng (390). E1 bắt rác và không khoá oan ở mọi d ≥ 0.10 m | Đúng trong E1, E2 (d ≥ 0.6), E3 (d ≥ 1.1) |
+| Luật khoảng trống | s_J tự tính khớp bảng (20/2, 56/9, 92/17, 128/24 ms). Khoá `LowGap` ở d < 0.8 đúng thiết kế | Đúng, nhưng biên NIS ở d ≥ 0.8 nhỏ hơn ghi (dưới) |
+| Hiệu chuẩn bias | Δt_g = 0.017·22/2.5 ≈ 0.15 s; `flow_garbage_liftoff` \|m\| ≈ 0.014 < 0.02 (975, 1373) | Đúng |
+| Cổng NIS làm lớp dự phòng | **Sai ở d nhỏ.** Trong lúc loại liên tiếp, không có cập nhật nên `P_v` tăng 0.0009 m²/s² mỗi mẫu. Tính tất định: ở d = 0.2 m, NIS mẫu 1 = 26.8 nhưng mẫu 9 đã ≤ 16, tức rác **được nhận trước khi đủ 10 mẫu để khoá**. Điểm chuyển ≈ d = 0.21 m. Monte Carlo (sai số v̂ ~ √P_v, nhiễu, lượng tử; 5000 lần): tỉ lệ không khoá 96% ở d = 0.15, 63% ở 0.2, 1.4% ở 0.3, 0% từ 0.5 | Câu "NIS ≥ 26.8 khi d ≥ 0.2, mọi chuyển động" (973, 1039, 1066) sai |
+| NIS sau khoảng trống, d ≥ 0.8 | Ở mẫu thứ 10, d đã xuống ≈ 0.68 m, s ≈ 1 s: NIS ≈ 22.4, tức biên ≈ 1.4 lần, không phải 2 lần như 1054. Monte Carlo khi đang hạ 1.2 m/s: 0.14% không khoá. Script không cho sai số v̂ lớn lên trong lúc im lặng, nên số này còn thấp hơn thật | Lỗi nhỏ, không chặn, cần sửa số |
+
+Có ca nào drone ở PosHold dùng dữ liệu sai mà không về Angle trong ≤ 0.2 s không?
+- **Trong các kịch bản chấm: không.** Mọi kịch bản AT3 nằm trong vùng đã chứng minh (`flow_garbage` ở d ≈ 1.1 E2/E1; `flow_garbage_low`, `flow_gap_garbage_low` ở hover E1 hoặc `LowGap`; `flow_garbage_liftoff` trên đất).
+- **Ngoài kịch bản, trong khả năng của FlowSim: có vùng chưa chứng minh, rộng hơn chỗ đã ghi.** Chuyển động ngoài E1 (PosHold đang chạy hoặc phanh, Giữ góc mạnh) ở d < ≈ 0.35 m: Jump không chứng minh được (bảng B: E2 ✗ dưới 0.6 m, E3 ✗ dưới 1.1 m), và NIS dự phòng hỏng dưới ≈ 0.22 m, rò ≈ 1% ở 0.3 m. Bản thiết kế chỉ nhận vùng d < 0.2 m (1076, 1165, R15).
+- **Mức thực tế.** Cận B(d) cộng mọi cực đại cùng lúc nên rất rộng. Tự tính Δu vật lý của ca phanh thực tế (a = 4.9 m/s², V = 2 m/s, ω_z = 0.3) ở d = 0.25–0.3 m: ≈ 0.2 rad/s, nên rác bé nhất 2.5 − 0.2 − 0.89 ≈ 1.4 > 1.25: Jump vẫn bắt. Thêm yaw π rad/s ở d = 0.3 m: 1.24, sát ngưỡng. Ở d = 0.12 m, V = 2.3 m/s, yaw π: 0.89, có thể lọt. Vậy đây là **lỗi trong lập luận an toàn**, không phải lỗ đã thấy ở kịch bản chấm. Mức: trung bình.
+- Rác đã lọt thì hậu quả như bản thiết kế tự ghi: leo cao làm vận tốc giả lớn dần, không cơ chế nào bắt (974). Nếu lọt khi đang Giữ góc, lần R1 sau được nhận với v̂ sai.
+
+**Rủi ro còn lại có tách đúng không.** Ramp (1074) và phần cứng thật (1077, U6) tách rõ là ngoài khả năng kiểm của sim: chấp nhận, không làm AT3 trượt theo chữ goal. Nhưng giới hạn 3 (ngoài E1 ở d nhỏ) và giới hạn 5 (ngay sau khi đáp) **nằm trong khả năng của FlowSim** (rác bước bật lúc nào cũng được). Chúng không phải "ngoài sim". Chúng không có kiểm ở phần 5 và không có trong §15.10 (1669 chỉ nêu ramp và phần cứng). Theo luật cổng, ⚠️ này không được chấp nhận.
+
+**Khoá oan có làm hỏng TC5/6/7/9 không.** Không, theo số.
+- `pos_hold`: vào PosHold lúc đang lên ở d thấp, hover, không lỗi, không khoảng trống: E1, B ≤ 1.16 < 1.25.
+- `pos_stop`, `vel_track`, `mode_switch`: d ≈ 1.1 m. E2 B = 1.03, kể cả yaw π (E3) B = 1.22 < 1.25. Bước nghiêng 26.5° với `att_kp` 4.5 cho ω ≈ 2.1 rad/s, hơi trên giả định E2 (2 rad/s) nhưng vẫn dưới E3.
+- `flow_blip`: có điều kiện trước d ≥ 0.9 m, nên không `LowGap` (1370).
+- `link_loss_poshold`: kiểm không khoá oan qua cả lúc chạm đất trong LANDING (1354). Nảy khi chạm đất nằm ngoài E1 và có thể khoá. Đây là rủi ro tính sẵn sàng của kịch bản, không chặn.
+
+**Sơ đồ và tính nhất quán.** Đủ flowchart tổng thể (625–698), vòng lặp (702–730), ba stateDiagram (734–814), công thức có đơn vị (§4), bảng an toàn (1152–1175), bảng tham số có nhãn (§6), rủi ro (§11). Bảng truy vết đủ 19 ID (1467–1487). Bảng chủ sở hữu trạng thái rõ, gồm chuỗi `jump_*` (104–118). Mâu thuẫn nhỏ, không chặn: §13 ghi "15 hàm chấm mới" (1578) trong khi có 18 CSV mới (1550).
+
+### Sửa bắt buộc
+
+- **F26 (AT3, mức trung bình: lỗi trong lập luận an toàn).**
+  1. Tính lại lớp NIS dự phòng có tính `P_v` tăng trong lúc loại liên tiếp (0.0009 m²/s² mỗi mẫu). Sửa 973, 1039, 1066: NIS không bắt rác ở d ≈ 0.2 m; điểm chuyển ≈ 0.21–0.22 m, còn rò ≈ 1% ở 0.3 m.
+  2. Ghi lại vùng chưa chứng minh bằng số: chuyển động ngoài E1 ở d < ≈ 0.35 m (không chỉ d < 0.2 m), ở 1076, 1165, R15. Sửa số biên NIS sau khoảng trống ở 1054 (≈ 1.4 lần ở mẫu thứ 10, không phải 2 lần).
+  3. Vùng này và giới hạn 5 nằm trong khả năng của FlowSim. Phải có một kiểm đo được: unit test hoặc việc của phần 5, chạy E2 ở d ≈ 0.15–0.35 m (phanh, bám, có và không yaw) với rác bước bật ngẫu nhiên, bật và tắt bộ phát hiện, in tỉ lệ lọt.
+  4. Đưa vùng này vào §15.10 để người dùng chấp nhận rõ, **hoặc** bịt bằng thiết kế. Kiến trúc sư được chọn cách bịt, ví dụ: giữ `P_v` của cổng cố định trong một lần loại liên tiếp, hạ `flow_lockout_n`, hoặc khoá như `LowGap` khi đang bay ở d nhỏ mà chuyển động vượt E1. Không nới ngưỡng 0.2 s.
+
+Không bắt buộc: sửa "15 hàm chấm mới" ở 1578 cho khớp 18 kịch bản mới.
+
+### Kết luận
+
+**KHÔNG ĐẠT.** 18 ✅, 1 ⚠️ (AT3), 0 ❌. Không RB nào vi phạm. Không thấy lỗ an toàn ở các kịch bản chấm, KILL và `SafetyGate` đạt. AT3 ⚠️ không được chấp nhận vì vùng chưa chứng minh bị ghi hẹp hơn thật (lỗi số ở cổng NIS), nằm trong khả năng của FlowSim, mà không có kiểm ở phần 5 và không có trong §15.10. Sửa F26 là sửa lập luận, số và thêm một kiểm. Không cần đổi kiến trúc.
