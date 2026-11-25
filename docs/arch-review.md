@@ -240,3 +240,67 @@ Tổng: **16 ✅, 2 ⚠️, 1 ❌**.
 ### Kết luận Cổng 2 (vòng 3): **KHÔNG ĐẠT**
 
 AT3 là ❌: định nghĩa đo ở §8 nới ngưỡng, và blender làm chậm việc lui an toàn. TC5 ⚠️ chưa đủ điều kiện qua cổng vì rủi ro R5 ghi số sai. TC8 ⚠️ được qua cổng (R4 đã ghi, có cách kiểm ở phần 5). Sửa F19–F23 rồi chấm lại. Không cần đo thêm và không cần sửa goal.
+
+## Vòng 4
+
+Giám khảo độc lập (bs-arch-reviewer), 2026-11-25. Chấm `docs/architecture.md` bản hiện tại (dòng 1–1340, §15). Không đọc §14/14b/14c, phần trên của file này, `loop-log`, `obs`, `arch-candidates`. Đối chiếu code ở `src/core/flight_loop.cpp`, `estimator.{hpp,cpp}`, `safety_gate.*`, `flight_state_machine.cpp`, `altitude_estimator.cpp`, `src/hal/gz/gz_world.cpp`, `sim/models/quad_x450/params.yaml`. Số dòng dưới đây là của `architecture.md` nếu không ghi khác.
+
+### Bảng chấm
+
+| ID | Kết quả | Lý do |
+|---|---|---|
+| TC1 | ✅ | Mode 2, arm, KILL giữ nguyên; khởi động ở Angle (L142, L512–522). Kiểm bằng 13 kịch bản cũ + `mode_switch` (L1223). Phần bay tay là của người dùng |
+| TC2 | ✅ | Mọi dòng yaml có nhãn, có lint (L377–379, L1018–1049). t_hover = 0.40 trong [0.35, 0.65] (L940). `hover` chấm collective·cos (L1153) |
+| TC3 | ✅ | Một khoá `esc.tau_s` vào cả Up/Down (L284). RPM thật từ JointStatePublisher × slowdown (L286–299, M3). Chấm t₆₃ trực tiếp, gồm trễ thuần, ±20% đúng goal (L1062) |
+| TC4 | ✅ | Plugin `BodyDrag` trong PreUpdate (L231–280, đúng M1). v_lim từ θ̄ và Σ\|ω\| đo, ±20% (L919–932, L1124). Phòng 300 m đủ cho ≈ 66 m |
+| TC5 | ⚠️ | Ngân sách số học đúng (L1075–1089): RSS mỗi trục √(0.030²+0.037²) = 0.048 m; Rayleigh 95% = 2.45σ = 0.117 m; tất định 0.075+0.05+0.01+0.005 = 0.14 m cộng thẳng; tổng 95% 0.26 m. Cách cộng 2 trục hợp lý và bảo thủ. Mốc "chỗ thả" là vị trí thật ở chu kỳ đầu PosHold, điều kiện trước FAIL chứ không quy đổi (L1068–1073): không nới. Rủi ro sát ngưỡng có ghi (R5, L1268) và có kiểm 3 hạt giống (L1157). **Nhưng ngân sách thiếu một số hạng (F24)** |
+| TC6 | ✅ | Ngân sách 1.1 m / 0.1 m (L903). Điều kiện trước một phía, dưới 1.5 m/s là FAIL (L1125). Đo vị trí thật |
+| TC7 | ✅ | 2.0 m/s ±15% trên tốc độ thật (L1126). `scale_err` 2% chỉ lệch ≈ 2%. AT2 hai lớp |
+| TC8 | ✅ | 13 CSV cũ thêm `,0,0`, ngưỡng cũ, thêm kiểm dữ liệu (chặt hơn) (L572, L1155). Hiệu chuẩn flow không chặn arm (L426, L845). R4 cho chỉnh PID, cấm hạ `esc.tau_s` (L1267) |
+| TC9 | ✅ | Hai điều kiện của goal §7 vào thiết kế (L451–490) và bộ chấm (L1095–1107). Đk 1 đo nghiêng thật theo vector, chặt hơn vô hướng. Đk 2: 30°/s → 3° mỗi 0.1 s, xấu nhất 3.5° < 5°. Điều kiện trước trôi [0.6, 1.4] m/s là FAIL nếu trượt |
+| RB1 | ✅ | Lõi không gz; `FlowSim` thuần ở `src/hal/gz/`, thư viện `drone_sim_models` (L305–307, L1232) |
+| RB2 | ✅ | `FlightLoop` chỉ nhận Imu/Range/Flow/Pilot (L227). `Truth` chỉ vào Logger (L112, L172). Hiệu chuẩn bias dùng `FlowSample`, gyro, độ cao ước lượng, trạng thái FSM (L426, L1233). `FlowSim` dùng số thật là phần giả lập cảm biến, được phép. Đã kiểm d của `FlowSim` (alt/cos, `gz_world.cpp:126`) khớp d của Nav ((h + range_offset)/c, `altitude_estimator.cpp:20`) |
+| RB3 | ✅ | ≈ 1–2 µs, có `bench_core` (L1245–1256) |
+| RB4 | ✅ | Tham số mới có nhãn (L975–1049). Ghi chú K1 về `kGyroHist` |
+| RB5 | ✅ | `thrust_to_rpm` chỉ trong `SafetyGate`, `GzWorld::write` chỉ đọc `rpm()`, lint cấm `sqrt` ở HAL (L187–212, L1210) |
+| RB6 | ✅ | Pin 0.19 kg, cánh 0.254 m, tổng 1.358 kg (L1022, L1048) |
+| AT1 | ✅ | Xem soi riêng 1 |
+| AT2 | ✅ | `acc_max_xy` 26.5° → `limit_tilt` PC → blender (tổ hợp lồi trong đĩa 30°) → `limit_tilt` cuối (L485, L546–549, L952) |
+| AT3 | ❌ | Đường thời hạn và khoá đúng (0.185 s / 0.105 s, L1109–1118). Nhưng có lỗ: **im lặng ≥ ≈ 4.5 s rồi flow có lại dưới dạng rác thì rác được nhận và nav thành hợp lệ (F25)** |
+| AT4 | ✅ | Luật FSM cũ giữ nguyên, rời FLYING → Angle (L516, L960–963) |
+
+Tổng: **17 ✅, 1 ⚠️ (TC5), 1 ❌ (AT3).**
+
+### Soi riêng
+
+1. **Đường tới motor, KILL.** `MotorSink::write` chỉ nhận `SafeCommand`, chỉ `SafetyGate` tạo được (`safety_gate.hpp:10–18`; L198–212, L951). KILL: FSM bước (1) → DISARMED → `apply` trả 0 cùng chu kỳ (`flight_loop.cpp:82,118`), nay thêm `rpm = 0` (L206–207, L950). `kill_poshold` và `kill` chấm `rpm_cmd = 0` ở chu kỳ có `kill = 1` (L1151, L1154). `esc_step` đi qua FSM thật (L1140). Không thấy đường vòng trong bộ điều khiển. Ghi chú K2: `check_model.py` gửi Actuators thẳng (L1214), nhưng đó là công cụ kiểm mô hình không có bộ điều khiển, chỉ chạy Gazebo không giao diện.
+2. **Chỉnh vật lý / cảm biến cho vừa.** Không thấy. CdA 0.04/0.06, `bias_rad_s` 0.003, `noise` 0.05, τ 0.030 giữ nguyên, ghi rõ cấm hạ (L1040, L1267, L1268). Không có lực cản tuyến tính giả. Bias được hiệu chuẩn chứ không bị hạ.
+3. **Định nghĩa đo có nới không.** AT3 chấm đúng ≤ 0.2 s, không cộng thêm (L1111). TC5 0.3 m, vị trí thật, mốc ở chu kỳ đầu PosHold, max trên cả cửa sổ (L1068–1071). TC6 tiền điều kiện một phía (L1125). TC7 ±15% (L1126). TC9 đủ hai điều kiện goal §7 (L1098–1099). Không thấy chỗ nới. Mọi điều kiện trước trượt là FAIL, không quy đổi.
+4. **RB2 lúc hiệu chuẩn.** Đạt (xem bảng). `on_ground_still` lấy từ `prev_state_` và `est.rates`, không có Truth (L533).
+5. **Ngân sách TC5.** Số học đúng (bảng trên). Ghép 2 trục: ngẫu nhiên RSS mỗi trục rồi Rayleigh, tất định cộng thẳng độ lớn: đúng và bảo thủ. Cộng max trên cửa sổ +10–15% cho phần bước ngẫu nhiên ở mức phân vị là hợp lý. Thiếu một số hạng: lúc bắt đầu, hiệu chuẩn flow chạy khi gyro **chưa** hiệu chuẩn (F24). Ước tính σ ≈ 0.005·2/24 ≈ 4e-4 rad/s mỗi trục → d·T·σ ≈ 0.014 m mỗi trục. Gộp vào RSS: σ 0.050 m, 95% ≈ 0.262 m. Vẫn dưới 0.3 m, nhưng ăn vào biên 0.04 m và trái với lời văn ở L1132.
+6. **Mất / rác flow, kể cả lúc phanh.** Im lặng / chất lượng thấp: Angle ≤ 0.185 s. Rác khi đang bay ổn: khoá ≤ 0.105 s. Sau đó góc đặt về góc cần đòi với slew 30°/s, không dải yên: 0.88 s (cần giữa, từ 26.5°), 1.9 s (cần ngược hết); luôn trong nón 30°; drone còn phanh thêm, có thể lùi ≈ 0.5–0.7 m/s. Đây là đánh đổi đã ghi (R13, L1276; §15.9), có `flow_loss_brake` đo (L1147). Ngưỡng 0.2 s trên chế độ không bị nới, nên riêng phần này chỉ là ⚠️. Lỗ thật là F25 (dưới). Ghi chú K3: chưa có kịch bản Gazebo cho phi công gạt ngược cần trong lúc slew lui lỗi (chỉ có unit test L1195).
+7. **Sơ đồ và tính nhất quán.** Có đủ flowchart tổng thể (L580–652), vòng lặp (L656–684), 3 stateDiagram (L688–763), công thức có đơn vị (§4), bảng an toàn (§5), bảng tham số có nhãn (§6), rủi ro (§11). Thứ tự trong §3.2 khớp §2.12 (Nav.correct trước FSM, dùng `prev_state_`). Bảng truy vết đủ 19 ID (L1221–1241). Chủ sở hữu trạng thái rõ (L102–114). Đếm cột log: 52, khớp L565. Mâu thuẫn nội bộ: (a) L1132 "chừa 2.5 s cho lúc gyro yên đầu" nhưng hợp đồng L414, L533, L842 không chờ gyro (F24); (b) L867–870 nói "để `P_v` tăng mãi tới khi cổng nới ra" là cơ chế làm rác lọt lại, còn L872 lại dựa đúng vào cơ chế đó để nhận lại flow sau im lặng (F25).
+
+### Sửa bắt buộc
+
+**F24. Hiệu chuẩn bias flow chạy trước khi gyro hiệu chuẩn xong (TC5, RB2 không ảnh hưởng).**
+- Hiện trạng: `ground_still = (prev_state_ ∈ {Disarmed, Armed}) && |est.rates| < gyro_still_rad_s` (L533; cũng L414, L842). Trong code, `set_gyro_bias` chỉ gọi khi `gyro_cal_.ready()`, tức sau `gyro_cal_s` = 2 s (`flight_loop.cpp:39–41`, `estimator.hpp:49`). Bias gyro Gazebo σ = 0.005 rad/s (`params.yaml:59`), nhỏ hơn rất nhiều ngưỡng yên 0.1 rad/s. Vậy cửa sổ hiệu chuẩn flow bắt đầu từ t ≈ 0 với phần bù quay còn mang bias gyro. Bộ cộng dồn không bỏ được đoạn đầu (L393–396).
+- Hệ quả: sai bias flow ≈ b_g·2 s / ≈ 24 s ≈ 4e-4 rad/s mỗi trục (1σ) → ≈ 0.014 m mỗi trục sau 30 s. Không có trong ngân sách §7.2, trên một TC đã sát ngưỡng. Trái với lời văn L1132. Coder chỉ đọc hợp đồng nên sẽ làm theo bản lỗi.
+- Cần: thêm điều kiện gyro đã hiệu chuẩn vào `on_ground_still` (ví dụ `&& r.gyro_calibrated`, đã có trong `CycleRecord`), hoặc xoá cửa sổ khi bias gyro được đặt lần đầu. Sửa §2.8, §2.12, §4.2 (điều kiện mỗi mẫu), nhãn N_CAL → N_INIT ở §3.3. Thêm dòng ngân sách (bằng 0 sau khi sửa, ghi lý do) ở §7.2. Thêm unit test: gyro chưa sẵn sàng → mẫu không vào cửa sổ.
+
+**F25. Im lặng lâu rồi rác: rác được nhận và nav thành hợp lệ (AT3).**
+- Hiện trạng: khi không có mẫu được nhận, `P_v` tăng `nav_acc_psd²·dt` = 0.09 m²/s² mỗi giây, trần `nav_pv_max` = 4.0 (L809, L994–995). Cổng NIS dùng `S = P_v + σ_m²` (L820). Im lặng / chất lượng thấp không gây khoá (L872).
+- Tính lại ở d = 1.1 m: σ_m² ≈ (0.055)² + (0.231)² + 0.02² ≈ 0.057. Im lặng 5 s (đúng như `flow_loss`, 32–37 s) → `P_v` ≈ 0.46, S ≈ 0.52. Nếu flow có lại là rác +2.5 rad/s (fault 2): e ≈ 2.75 m/s, NIS ≈ 7.56/0.52 ≈ 14.6 < 16 → **nhận**. Từ đó v̂ kéo dần về rác, NIS các mẫu sau còn nhỏ hơn, `gate_run_` không bao giờ tới `flow_lockout_n`. Sau 5 mẫu: `P_v` ≈ 0.46·0.87⁵ ≈ 0.23, σ_v ≈ 0.48 < 0.5 → `valid = true`. Ngưỡng im lặng ≈ (7.56/16 − 0.057 − 0.0086)/0.09 ≈ 4.5 s.
+- Hệ quả: R1 được nhận trên dữ liệu rác. PosHold đẩy v̂ về 0, tức vận tốc thật về ≈ −2.75 m/s: drone bay đi, và không bao giờ tự về Angle vì nav vẫn "hợp lệ". Vi phạm AT3 ("dữ liệu không hợp lệ quá 0.2 s → tự về giữ góc"). Chính L867–870 đã gọi tên cơ chế này là lỗ, nhưng L872 lại dùng nó. Không kịch bản nào ở §8 phủ ca này (`flow_loss` hồi phục bằng flow sạch, `flow_garbage` bật rác khi `P_v` còn nhỏ).
+- Cần: kiến trúc sư chọn một cách bịt lỗ và chứng minh bằng số cho d trong [0.08, 4] m. Hướng có thể (không bắt buộc chọn cái nào): tách `P_v` dùng cho cổng khỏi `P_v` của bộ lọc và đặt trần cho cổng; sau im lặng quá X s thì không nhận lại trong bay (khoá tới lần arm sau như rác, hoặc chỉ nhận lại khi nhất quán với v̂ dự đoán dưới cổng cố định); hoặc siết điều kiện `valid` sau khi nhận lại. Ghi đánh đổi sẵn sàng vào R9/§15. Thêm kịch bản `flow_silence_garbage` (im lặng 5 s rồi fault 2, rồi R1 phải bị từ chối hoặc PosHold phải về Angle ≤ 0.2 s) và unit test tương ứng trong `test_nav_estimator`.
+
+### Ghi chú không chặn
+
+- K1 (RB4): `kGyroHist` là hằng biên dịch trong `nav_estimator.hpp` (L998), không nằm trong `params.hpp`. Có nhãn và ctor kiểm. Nên chuyển thành `constexpr` trong `params.hpp` cho đúng chữ của RB4.
+- K2 (AT1): ghi rõ `check_model.py` chỉ chạy trên server Gazebo riêng, không bao giờ cùng `main_sim` hay phần cứng.
+- K3 (AT3/R13): thêm một kịch bản Gazebo phi công gạt ngược hết cần ngay khi lui lỗi lúc phanh, đo thời gian tới góc đòi và tốc độ lùi.
+- K4: L18 còn ghi "sửa đủ F1–F11", đã cũ.
+
+### Kết luận
+
+**Cổng 2: KHÔNG ĐẠT.** AT3 ❌ vì F25 (lỗ an toàn: rác sau im lặng được nhận, PosHold bay đi không tự lui). TC5 ⚠️ có ghi rủi ro, nhưng phải sửa F24 để ngân sách và hợp đồng khớp nhau. Còn lại 17 ID ✅ ở mức thiết kế. Không thấy đường tới motor ngoài `SafetyGate`, không thấy chỉnh vật lý, không thấy định nghĩa đo nào nới ngưỡng.

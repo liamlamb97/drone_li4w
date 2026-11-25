@@ -1,7 +1,7 @@
 ---
 tags:
   - drone_li4w
-  - chua-dat
+  - dat
 ---
 # TC7: Bám vận tốc ngang
 

@@ -1,7 +1,7 @@
 ---
 tags:
   - drone_li4w
-  - chua-dat
+  - dat
 ---
 # TC8: Không làm hỏng cái cũ
 

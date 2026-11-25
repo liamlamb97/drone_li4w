@@ -1,7 +1,7 @@
 ---
 tags:
   - drone_li4w
-  - chua-dat
+  - dat
 ---
 # TC4: Lực cản không khí
 
