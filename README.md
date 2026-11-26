@@ -28,6 +28,7 @@ drone_sim tự bước thời gian của Gazebo, nên server phải ở trạng 
 ```bash
 sim/run.sh                                 # mở Gazebo có giao diện, ĐỪNG bấm ▶
 build/drone_sim --joystick /dev/input/js0  # cửa sổ khác: bay bằng tay cầm, đúng thời gian thực
+build/drone_sim --joystick /dev/input/js0 --config config/manual.conf  # bay chậm hơn: nghiêng tối đa 12°
 sim/follow.sh                              # cửa sổ khác: camera bám theo drone (sau lưng 2.5 m, cao 1.2 m)
 sim/follow.sh -4 0 2                       # đổi độ lệch camera x y z (m);  sim/follow.sh off  để thôi bám
 build/drone_sim --scenario tests/sim/scenarios/step_roll.csv   # hoặc chạy một kịch bản
