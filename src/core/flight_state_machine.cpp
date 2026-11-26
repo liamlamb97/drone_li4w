@@ -90,52 +90,52 @@ FlightState FlightStateMachine::update(const FsmInput& in) {
   const bool motors_on = state_ == FlightState::Armed || state_ == FlightState::Flying ||
                          state_ == FlightState::Landing;
   if (motors_on) {
-    if (in.imu_fault) { go(FlightState::Fault, "lỗi IMU"); return state_; }
-    if (in.loop_fault) { go(FlightState::Fault, "vòng lặp trễ"); return state_; }
-    if (tilt_fault) { go(FlightState::Fault, "nghiêng quá giới hạn"); return state_; }
+    if (in.imu_fault) { go(FlightState::Fault, "IMU 故障"); return state_; }
+    if (in.loop_fault) { go(FlightState::Fault, "控制迴圈延遲"); return state_; }
+    if (tilt_fault) { go(FlightState::Fault, "傾斜超過限制"); return state_; }
   }
 
   // 3. Luật riêng từng trạng thái.
   switch (state_) {
     case FlightState::Disarmed:
       if (gesture) {
-        if (!in.pilot.link_ok) reason_ = "từ chối arm: mất tay cầm";
-        else if (!stick_centered) reason_ = "từ chối arm: cần trái chưa ở giữa";
-        else if (tilt > deg2rad(p_.arm_tilt_max_deg)) reason_ = "từ chối arm: đang nghiêng";
-        else if (in.imu_fault) reason_ = "từ chối arm: lỗi IMU";
-        else if (in.loop_fault) reason_ = "từ chối arm: vòng lặp trễ";
-        else if (!in.gyro_calibrated) reason_ = "từ chối arm: chưa hiệu chuẩn gyro (để drone đứng yên)";
-        else if (!in.alt.valid) reason_ = "từ chối arm: không đo được độ cao";
-        else go(FlightState::Armed, "arm");
+        if (!in.pilot.link_ok) reason_ = "拒絕解鎖：手把斷線";
+        else if (!stick_centered) reason_ = "拒絕解鎖：左搖桿未置中";
+        else if (tilt > deg2rad(p_.arm_tilt_max_deg)) reason_ = "拒絕解鎖：機身傾斜";
+        else if (in.imu_fault) reason_ = "拒絕解鎖：IMU 故障";
+        else if (in.loop_fault) reason_ = "拒絕解鎖：控制迴圈延遲";
+        else if (!in.gyro_calibrated) reason_ = "拒絕解鎖：陀螺儀尚未校正（請讓無人機保持靜止）";
+        else if (!in.alt.valid) reason_ = "拒絕解鎖：無法量測高度";
+        else go(FlightState::Armed, "解鎖");
       }
       break;
 
     case FlightState::Armed:
-      if (gesture) go(FlightState::Disarmed, "disarm");
-      else if (link_lost) go(FlightState::Disarmed, "mất tay cầm khi ở mặt đất");
-      else if (in.t - state_since_ >= p_.auto_disarm_s) go(FlightState::Disarmed, "tự disarm");
-      else if (in.pilot.climb > p_.takeoff_stick && in.alt.valid) go(FlightState::Flying, "cất cánh");
+      if (gesture) go(FlightState::Disarmed, "上鎖");
+      else if (link_lost) go(FlightState::Disarmed, "在地面時手把斷線");
+      else if (in.t - state_since_ >= p_.auto_disarm_s) go(FlightState::Disarmed, "自動上鎖");
+      else if (in.pilot.climb > p_.takeoff_stick && in.alt.valid) go(FlightState::Flying, "起飛");
       break;
 
     case FlightState::Flying:
-      if (link_lost) start_landing(in, "mất tay cầm");
-      else if (!in.alt.valid) start_landing(in, "mất độ cao");
-      else if (landed) go(FlightState::Armed, "đã đáp");
+      if (link_lost) start_landing(in, "手把斷線");
+      else if (!in.alt.valid) start_landing(in, "高度訊號遺失");
+      else if (landed) go(FlightState::Armed, "已降落");
       break;
 
     case FlightState::Landing:
       if (!landing_blind_ && !in.alt.valid) go_blind(in);
-      if (landed) go(FlightState::Disarmed, "hạ cánh xong");
-      else if (in.t >= landing_deadline_) go(FlightState::Disarmed, "hết thời gian hạ cánh");
+      if (landed) go(FlightState::Disarmed, "降落完成");
+      else if (in.t >= landing_deadline_) go(FlightState::Disarmed, "降落逾時");
       else if (in.pilot.link_ok && in.pilot.climb_active && in.alt.valid)
-        go(FlightState::Flying, "phi công lấy lại điều khiển");
+        go(FlightState::Flying, "飛手重新接手控制");
       break;
 
     case FlightState::Fault:
       if (gesture) {
-        if (in.imu_fault || in.loop_fault) reason_ = "còn lỗi, chưa thoát FAULT";
-        else if (!stick_centered) reason_ = "cần trái chưa ở giữa, chưa thoát FAULT";
-        else go(FlightState::Disarmed, "xác nhận lỗi");
+        if (in.imu_fault || in.loop_fault) reason_ = "仍有故障，無法離開 FAULT";
+        else if (!stick_centered) reason_ = "左搖桿未置中，無法離開 FAULT";
+        else go(FlightState::Disarmed, "故障已確認");
       }
       break;
   }

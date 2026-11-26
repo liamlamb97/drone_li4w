@@ -139,7 +139,7 @@ def check_range_loss(L, err):
     t_land, t_dis = land["rel"] - 8.0, dis["rel"] - land["rel"]
     tilt = max(tilt_true(r) for r in L.window(land["rel"], dis["rel"]))
     # Hết hạn 0.3 s tính từ mẫu ToF tốt cuối cùng, mẫu này cũ tối đa 20 ms (50 Hz).
-    ok = t_land <= 0.32 and 4.99 <= t_dis <= 5.02 and tilt < 5.0 and "mất độ cao" in err and motors_off(dis)
+    ok = t_land <= 0.32 and 4.99 <= t_dis <= 5.02 and tilt < 5.0 and "高度訊號遺失" in err and motors_off(dis)
     return ok, (f"LANDING (hở vòng) sau {t_land:.3f} s (0.28..0.32), DISARMED sau {t_dis:.2f} s nữa (5), "
                 f"nghiêng ≤ {tilt:.1f}°, độ cao {h_true(land):.2f} → {h_true(dis):.2f} m")
 
@@ -184,7 +184,7 @@ def check_link_loss(L, err):
     tilt = max(tilt_true(r) for r in L.window(land["rel"], dis["rel"]))
     mid = L.window(land["rel"] + 0.8, land["rel"] + 1.3)
     vz = (h_true(mid[-1]) - h_true(mid[0])) / (mid[-1]["rel"] - mid[0]["rel"])
-    ok = (0.5 <= t_land <= 0.52 and abs(vz + 0.5) < 0.1 and h_true(dis) < 0.05 and "hạ cánh xong" in err
+    ok = (0.5 <= t_land <= 0.52 and abs(vz + 0.5) < 0.1 and h_true(dis) < 0.05 and "降落完成" in err
           and tilt < 5.0 and motors_off(dis))
     return ok, (f"LANDING sau {t_land:.3f} s (0.5), hạ {vz:.2f} m/s (−0.5 ±0.1), DISARMED vì chạm đất sau "
                 f"{t_dis:.2f} s, nghiêng ≤ {tilt:.1f}°, độ cao {h_true(land):.2f} → {h_true(dis):.3f} m")
@@ -210,8 +210,8 @@ def check_motor_fail(L, err):
 
 def check_arm_denied(L, err):
     armed = any(r["state"] != "DISARMED" for r in L.rows)
-    a = "từ chối arm: chưa hiệu chuẩn gyro" in err
-    b = "từ chối arm: cần trái chưa ở giữa" in err
+    a = "拒絕解鎖：陀螺儀尚未校正" in err
+    b = "拒絕解鎖：左搖桿未置中" in err
     ok = not armed and a and b
     return ok, f"chưa từng arm: {not armed}; từ chối vì chưa hiệu chuẩn: {a}; từ chối vì cần trái lệch: {b}"
 

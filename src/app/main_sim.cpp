@@ -44,7 +44,7 @@ struct Args {
 [[noreturn]] void usage(const char* msg) {
   std::fprintf(stderr,
                "%s\n"
-               "dùng: drone_sim (--scenario FILE | --joystick DEV) [--log FILE] [--config FILE]\n"
+               "用法: drone_sim (--scenario FILE | --joystick DEV) [--log FILE] [--config FILE]\n"
                "                [--duration S] [--realtime]\n",
                msg);
   std::exit(2);
@@ -55,7 +55,7 @@ Args parse(int argc, char** argv) {
   for (int i = 1; i < argc; ++i) {
     const std::string k = argv[i];
     auto val = [&]() -> std::string {
-      if (i + 1 >= argc) usage(("thiếu giá trị cho " + k).c_str());
+      if (i + 1 >= argc) usage(("缺少參數值：" + k).c_str());
       return argv[++i];
     };
     if (k == "--scenario") a.scenario = val();
@@ -64,9 +64,9 @@ Args parse(int argc, char** argv) {
     else if (k == "--config") a.config = val();
     else if (k == "--duration") a.duration = std::stod(val());
     else if (k == "--realtime") a.realtime = true;
-    else usage(("không hiểu tham số: " + k).c_str());
+    else usage(("無法辨識的參數：" + k).c_str());
   }
-  if (a.scenario.empty() == a.joystick.empty()) usage("chọn đúng một trong --scenario hoặc --joystick");
+  if (a.scenario.empty() == a.joystick.empty()) usage("請在 --scenario 與 --joystick 中擇一");
   if (!a.joystick.empty()) a.realtime = true;
   if (a.log.empty()) {
     char buf[64];
@@ -90,7 +90,7 @@ int main(int argc, char** argv) {
 
     GzWorld world(GzOptions{});
     if (!world.wait_ready(60)) {
-      std::fprintf(stderr, "Gazebo không sẵn sàng sau 60 s. Đã chạy sim/run.sh chưa?\n");
+      std::fprintf(stderr, "Gazebo 60 秒後仍未就緒。是否已執行 sim/run.sh？\n");
       return 1;
     }
 
@@ -146,12 +146,12 @@ int main(int argc, char** argv) {
     const double sim = world.now() - t0;
     const uint64_t dropped = logger->dropped();
     logger.reset();  // xả log ra file
-    std::fprintf(stderr, "xong: %ld chu kỳ, %.2f s mô phỏng trong %.2f s thực (×%.1f), log %s, bỏ %llu bản ghi\n",
+    std::fprintf(stderr, "完成：%ld 個週期，模擬 %.2f 秒，實際耗時 %.2f 秒（×%.1f），記錄檔 %s，丟棄 %llu 筆\n",
                  steps, sim, wall, wall > 0 ? sim / wall : 0.0, args.log.c_str(),
                  static_cast<unsigned long long>(dropped));
     return 0;
   } catch (const std::exception& e) {
-    std::fprintf(stderr, "lỗi: %s\n", e.what());
+    std::fprintf(stderr, "錯誤：%s\n", e.what());
     return 1;
   }
 }

@@ -40,7 +40,7 @@ class FlightStateMachine {
 
   const Params& p_;
   FlightState state_ = FlightState::Disarmed;
-  std::string reason_ = "khởi động";
+  std::string reason_ = "啟動";
 
   double combo_since_ = -1;   // lúc bắt đầu giữ L2+R2
   bool combo_fired_ = false;  // đã dùng lần giữ này, phải thả ra mới tính lần sau

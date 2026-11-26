@@ -65,14 +65,14 @@ TEST_F(Fsm, ArmDeniedWithLeftStickOffCenter) {
   stick(0.3);
   in.pilot.arm_combo = true;
   EXPECT_EQ(run(1.5), FlightState::Disarmed);
-  EXPECT_NE(fsm.reason().find("cần trái"), std::string::npos);
+  EXPECT_NE(fsm.reason().find("左搖桿"), std::string::npos);
 }
 
 TEST_F(Fsm, ArmDeniedWithoutAltitude) {
   in.alt.valid = false;
   in.pilot.arm_combo = true;
   EXPECT_EQ(run(1.5), FlightState::Disarmed);
-  EXPECT_NE(fsm.reason().find("độ cao"), std::string::npos);
+  EXPECT_NE(fsm.reason().find("高度"), std::string::npos);
 }
 
 TEST_F(Fsm, ArmDeniedWhenTilted) {
@@ -120,7 +120,7 @@ TEST_F(Fsm, LinkLossLandsUntilTouchdown) {
   in.alt = {0.05, 0.0, true};  // chạm đất
   EXPECT_EQ(run(0.9), FlightState::Landing);
   EXPECT_EQ(run(0.2), FlightState::Disarmed);
-  EXPECT_EQ(fsm.reason(), "hạ cánh xong");
+  EXPECT_EQ(fsm.reason(), "降落完成");
 }
 
 TEST_F(Fsm, LandingHasDeadline) {
@@ -130,14 +130,14 @@ TEST_F(Fsm, LandingHasDeadline) {
   ASSERT_EQ(fsm.state(), FlightState::Landing);
   EXPECT_EQ(run(4.9), FlightState::Landing);  // độ cao "kẹt" ở 1 m
   EXPECT_EQ(run(0.2), FlightState::Disarmed);
-  EXPECT_EQ(fsm.reason(), "hết thời gian hạ cánh");
+  EXPECT_EQ(fsm.reason(), "降落逾時");
 }
 
 TEST_F(Fsm, AltitudeLossLandsBlind) {
   take_off();
   in.alt.valid = false;
   EXPECT_EQ(run(0.005), FlightState::Landing);
-  EXPECT_EQ(fsm.reason(), "mất độ cao");
+  EXPECT_EQ(fsm.reason(), "高度訊號遺失");
   EXPECT_TRUE(fsm.landing_blind());
   EXPECT_EQ(run(4.9), FlightState::Landing);
   EXPECT_EQ(run(0.2), FlightState::Disarmed);
@@ -149,7 +149,7 @@ TEST_F(Fsm, StickDownOnGroundLandsThenAutoDisarms) {
   in.alt = {0.05, 0.0, true};
   EXPECT_EQ(run(0.9), FlightState::Flying);
   EXPECT_EQ(run(0.2), FlightState::Armed);
-  EXPECT_EQ(fsm.reason(), "đã đáp");
+  EXPECT_EQ(fsm.reason(), "已降落");
   stick(0.0);
   EXPECT_EQ(run(4.8), FlightState::Armed);
   EXPECT_EQ(run(0.3), FlightState::Disarmed);
@@ -205,5 +205,5 @@ TEST_F(Fsm, AutoDisarmCountsFromArmNotFromBoot) {
   arm();
   EXPECT_EQ(run(4.5), FlightState::Armed);
   EXPECT_EQ(run(1.0), FlightState::Disarmed);
-  EXPECT_EQ(fsm.reason(), "tự disarm");
+  EXPECT_EQ(fsm.reason(), "自動上鎖");
 }

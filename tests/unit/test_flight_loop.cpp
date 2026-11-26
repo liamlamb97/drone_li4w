@@ -94,7 +94,7 @@ TEST_F(Loop, ArmRefusedUntilGyroCalibrated) {
   pilot.row.arm = true;
   run(1.1);  // mới đứng yên 1.1 s < gyro_cal_s
   EXPECT_EQ(loop.fsm().state(), FlightState::Disarmed);
-  EXPECT_NE(loop.fsm().reason().find("gyro"), std::string::npos);
+  EXPECT_NE(loop.fsm().reason().find("陀螺儀"), std::string::npos);
 }
 
 TEST_F(Loop, CalibrationRemovesGyroBias) {
