@@ -60,5 +60,5 @@ imu:
   accel_noise_stddev: 0.0147  # m/s^2
   accel_bias_stddev: 0.05     # m/s^2, uoc_luong
 
-room_size_m: 20.0             # phòng mô phỏng vuông, tường cao 3 m (đủ chỗ trôi khi test góc)
+room_size_m: 0.0              # [chon] 0 = không có tường (bay tự do, mặt đất 200 m). >0: phòng vuông cạnh này, tường cao 3 m
 physics_step_s: 0.001         # 1 kHz, đủ cho IMU 200 Hz và vòng điều khiển tới 500 Hz

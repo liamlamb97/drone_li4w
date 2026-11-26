@@ -250,11 +250,23 @@ def model_config(name):
 """
 
 
+def room_model(walls):
+    if not walls:
+        return ""
+    return f"""    <model name="room">
+      <static>true</static>
+      {chr(10).join(walls)}
+    </model>
+"""
+
+
 def world_sdf(p, spawn_z):
     name = p["name"]
     walls = []
     room, height, thick = p.get("room_size_m", 6.0), 3.0, 0.1
-    for i, (x, y, sx, sy) in enumerate([(room / 2, 0, thick, room), (-room / 2, 0, thick, room),
+    ground = max(200.0, 2 * room)  # m, mặt đất đủ rộng để bay tự do khi không có tường
+    for i, (x, y, sx, sy) in enumerate([] if room <= 0 else  # room_size_m = 0: không có tường
+                                       [(room / 2, 0, thick, room), (-room / 2, 0, thick, room),
                                         (0, room / 2, room, thick), (0, -room / 2, room, thick)]):
         g = box_geom((sx, sy, height))
         walls.append(f"""<link name="wall_{i}">
@@ -285,17 +297,13 @@ def world_sdf(p, spawn_z):
     <model name="ground_plane">
       <static>true</static>
       <link name="link">
-        <collision name="c"><geometry><plane><normal>0 0 1</normal><size>40 40</size></plane></geometry></collision>
-        <visual name="v"><geometry><plane><normal>0 0 1</normal><size>40 40</size></plane></geometry>
+        <collision name="c"><geometry><plane><normal>0 0 1</normal><size>{f(ground)} {f(ground)}</size></plane></geometry></collision>
+        <visual name="v"><geometry><plane><normal>0 0 1</normal><size>{f(ground)} {f(ground)}</size></plane></geometry>
           {material((0.6, 0.6, 0.6, 1))}</visual>
       </link>
     </model>
 
-    <model name="room">
-      <static>true</static>
-      {chr(10).join(walls)}
-    </model>
-
+{room_model(walls)}
     <include>
       <uri>model://{name}</uri>
       <pose>0 0 {f(spawn_z)} 0 0 0</pose>
