@@ -1,113 +1,99 @@
-# Giao thức CAN giữa Pi và ESC: phương án A
+# Giao thức CAN giữa Pi và ESC: DroneCAN
 
-Trạng thái: **BẢN NHÁP v0.1 (2026-11-30)**, chờ người dùng và đồng nghiệp viết firmware ESC xác nhận. Chưa có code nào theo bản này.
+Trạng thái: **BẢN NHÁP v0.2 (2026-11-30)**, chờ đồng nghiệp viết firmware ESC xác nhận. Chưa có code nào theo bản này.
+Thay cho v0.1 (giao thức riêng "phương án A"): ngày 2026-11-30 người dùng cho biết firmware ESC viết theo DroneCAN, bitrate khoảng 125 kbit/s.
+
+DroneCAN (trước gọi là UAVCAN v0) là chuẩn mà ArduPilot và PX4 dùng. File này chỉ ghi **phần DroneCAN mà drone dùng** và những điều Pi giả định về ESC.
 
 ## 1. Lớp vật lý
 
 | Mục | Giá trị |
 |---|---|
-| Chuẩn | CAN 2.0A (classic CAN, ID 11 bit), không dùng CAN FD |
-| Bitrate | **500 kbit/s**, sample point 87.5 % |
-| Thứ tự byte | little-endian (STM32 và Pi đều là little-endian) |
-| Điện trở đầu cuối | 120 Ω ở **hai đầu bus**: bo MCP2515 trên Pi và ESC xa nhất. Trên B-G431B-ESC1, điện trở đầu cuối bật bằng chân PC14. Mặc định để tắt, chỉ bật trên ESC ở cuối bus |
-| Nút trên bus | Pi + 4 ESC. Không có thiết bị nào khác |
+| Khung CAN | CAN 2.0B, ID mở rộng 29 bit (DroneCAN bắt buộc), không dùng CAN FD |
+| Bitrate | **125 kbit/s** theo firmware hiện tại. Nếu firmware cho chỉnh thì đề xuất 500 kbit/s, xem mục 5 |
+| Điện trở đầu cuối | 120 Ω ở hai đầu bus: bo MCP2515 trên Pi và ESC xa nhất. Trên B-G431B-ESC1, điện trở bật bằng chân PC14, chỉ bật trên ESC cuối bus |
+| Nút trên bus | Pi + 4 ESC |
 
-## 2. Danh sách khung
+## 2. Các message dùng
 
-| ID | Chiều | Tần số | DLC | Nội dung |
+| Message | DTID | Chiều | Tần số | Số khung CAN |
 |---|---|---|---|---|
-| `0x100` | Pi → cả 4 ESC | 200 Hz (5 ms) | 8 | Lệnh RPM cho 4 motor |
-| `0x181`…`0x184` | ESC 1…4 → Pi | 50 Hz mỗi ESC | 8 | Telemetry |
+| `uavcan.equipment.esc.RawCommand` | 1030 | Pi → cả 4 ESC (broadcast) | 200 Hz | 1 (4 × int14 = 7 byte + tail byte) |
+| `uavcan.equipment.esc.Status` | 1034 | mỗi ESC → Pi | cần chốt, đề xuất 10–20 Hz mỗi ESC | 3 (14 byte + CRC 2 byte) |
+| `uavcan.protocol.NodeStatus` | 341 | mọi nút, cả Pi | 1 Hz | 1 |
 
-Số thứ tự ESC lấy theo mixer `src/core/mixer.hpp`. Mixer đánh số từ 0, theo thứ tự của ArduPilot:
+Nếu ESC chỉ nhận `esc.RPMCommand` (DTID 1031, int18 rpm) thì mỗi lệnh tốn 2 khung CAN, vì 4 × 18 bit = 9 byte. Bus 125 kbit/s sẽ chật hơn (mục 5).
 
-| ESC | Motor trong mixer | Vị trí | Chiều quay |
+### `RawCommand`: Pi gửi
+
+- `cmd[i]` có kiểu int14, khoảng −8192…8191. Phần tử `i` là ESC có `esc_index = i`.
+- Pi chỉ gửi giá trị từ 0 tới 8191, không dùng số âm (không quay ngược).
+- `cmd = 0` nghĩa là motor dừng.
+- Pi coi `cmd` là tỷ lệ ga, 8191 = 100 %. **Cần xác nhận:** firmware MCSDK đổi `cmd` thành tốc độ (RPM) hay thành mô-men / điện áp?
+
+### `esc.Status`: ESC gửi
+
+| Trường | Kiểu | Đơn vị | Pi dùng để |
 |---|---|---|---|
-| 1 | M0 | trước-phải | CCW |
-| 2 | M1 | sau-trái | CCW |
-| 3 | M2 | trước-trái | CW |
-| 4 | M3 | sau-phải | CW |
+| `error_count` | uint32 | | tăng lên → ghi log |
+| `voltage` | float16 | V | ghi log, cảnh báo pin |
+| `current` | float16 | A | ghi log |
+| `temperature` | float16 | **Kelvin** (theo chuẩn DroneCAN) | ghi log |
+| `rpm` | int18 | rpm | kiểm motor đã quay trước khi cất cánh |
+| `power_rating_pct` | uint7 | % | ghi log |
+| `esc_index` | uint5 | 0…3 | biết Status của ESC nào |
 
-Trên khung có một cánh tay dán nhãn "M1". Cần kiểm lại nhãn này ứng với ESC nào ở bảng trên trước khi lắp.
+### `NodeStatus`
 
-## 3. Khung lệnh `0x100`
+Pi đọc `health` của mỗi ESC: 0 OK, 1 WARNING, 2 ERROR, 3 CRITICAL. Pi tự gửi NodeStatus của chính nó 1 Hz.
 
-Đọc 8 byte thành một số nguyên 64 bit little-endian `w`:
+## 3. Đánh số ESC
 
-| Bit của `w` | Trường | Đơn vị / ý nghĩa |
-|---|---|---|
-| 0–13 | `rpm1` | RPM đặt cho ESC 1, 0…16383 rpm |
-| 14–27 | `rpm2` | ESC 2 |
-| 28–41 | `rpm3` | ESC 3 |
-| 42–55 | `rpm4` | ESC 4 |
-| 56–59 | `run` | bit 56 = ESC 1 … bit 59 = ESC 4. 1 = được chạy, 0 = dừng |
-| 60–63 | `counter` | tăng 1 sau mỗi khung, quay vòng 0…15 |
+`esc_index` lấy theo mixer `src/core/mixer.hpp`, theo thứ tự của ArduPilot:
 
-Motor 2212/920KV chạy pin 3S có tốc độ không tải khoảng 10 000 rpm, nằm trong khoảng 14 bit.
-
-Ví dụ, lấy RPM của ESC `n` (n = 1…4) trong C:
-```c
-uint64_t w; memcpy(&w, data, 8);
-uint16_t rpm = (w >> (14 * (n - 1))) & 0x3FFF;
-bool     run = (w >> (56 + n - 1)) & 1;
-uint8_t  cnt = (w >> 60) & 0xF;
-```
-
-### Hành vi bắt buộc của ESC
-
-1. **`run = 0`:** dừng motor và bỏ qua giá trị `rpm`.
-2. **`run = 1` và `rpm < rpm_min`:** chạy ở `rpm_min`. Motor không được dừng khi đang bay chỉ vì lệnh RPM thấp. Giá trị `rpm_min` cần chốt, xem mục 6.
-3. **Khung cũ:** khung có `counter` bằng khung trước thì coi như không nhận được.
-4. **Timeout:** 50 ms không nhận được khung hợp lệ thì dừng motor và báo lỗi `CMD_TIMEOUT`.
-5. **Không tự chạy lại:** sau timeout hoặc lỗi, ESC phải nhận ít nhất một khung có `run = 0` thì mới chạy lại khi `run = 1`. Như vậy motor không tự quay khi bus có lại.
-6. **Lúc khởi động:** ESC ở trạng thái dừng cho tới khi gặp quy tắc 5.
-
-## 4. Khung telemetry `0x180 + n`
-
-**Thời điểm gửi:** ESC `n` gửi telemetry ngay sau khi nhận khung lệnh có `counter % 4 == n - 1`.
-- Mỗi khung lệnh chỉ làm đúng một ESC trả lời, nên mỗi ESC trả lời 50 Hz.
-- Các ESC trả lời lệch nhau 5 ms, không bao giờ trả lời cùng lúc. MCP2515 trên Pi chỉ có 2 bộ đệm nhận nên cần điều này.
-
-| Byte | Trường | Kiểu | Đơn vị |
+| `esc_index` | Motor trong mixer | Vị trí | Chiều quay |
 |---|---|---|---|
-| 0–1 | `rpm_meas` | uint16 | rpm đo được |
-| 2–3 | `vbus` | uint16 | mV |
-| 4–5 | `current` | int16 | 10 mA (±327 A) |
-| 6 | `temp` | uint8 | °C, lấy nhiệt độ cao nhất của MOSFET và MCU |
-| 7, bit 0–3 | `state` | 0 = STOP, 1 = STARTING, 2 = RUNNING, 3 = FAULT | |
-| 7, bit 4–7 | `fault` | mã lỗi, xem bảng dưới | |
+| 0 | M0 | trước-phải | CCW |
+| 1 | M1 | sau-trái | CCW |
+| 2 | M2 | trước-trái | CW |
+| 3 | M3 | sau-phải | CW |
 
-| `fault` | Ý nghĩa |
-|---|---|
-| 0 | không lỗi |
-| 1 | `CMD_TIMEOUT`: quá 50 ms không có lệnh |
-| 2 | quá dòng |
-| 3 | áp quá cao hoặc quá thấp |
-| 4 | quá nhiệt |
-| 5 | khởi động hỏng hoặc motor bị kẹt |
-| 6–15 | dự phòng / lỗi nội bộ khác |
+Trên khung có một cánh tay dán nhãn "M1". Cần kiểm nhãn đó ứng với hàng nào ở bảng trên.
 
-### Pi dùng telemetry để làm gì
+## 4. Hành vi ESC mà Pi giả định (cần xác nhận)
 
-- **Trước khi cất cánh:** chỉ cho cất cánh khi cả 4 ESC báo `state = RUNNING`.
-- **Mất telemetry:** một ESC không gửi telemetry quá 100 ms (5 khung liên tiếp) thì coi là lỗi ESC.
-- **ESC lỗi:** ESC báo `state = FAULT`, hoặc bị coi là lỗi theo dòng trên, thì drone vào FAULT. Trong lúc bay có vào FAULT hay không vẫn chờ người dùng chốt (thay đổi thiết kế số 4).
+1. **Timeout:** không nhận `RawCommand` trong một khoảng thời gian (đề xuất 50 ms) thì dừng motor.
+2. **Không tự chạy lại:** sau timeout, ESC chỉ chạy lại khi nhận lệnh `cmd = 0` trước. Như vậy motor không tự quay khi bus có lại.
+3. **`cmd` nhỏ nhưng khác 0:** ESC giữ motor quay ở tốc độ thấp nhất ổn định, không dừng hẳn.
+4. **Lỗi:** ESC dừng motor và báo `NodeStatus.health` từ ERROR trở lên.
+
+### Pi xử lý thế nào
+
+- **Mất tín hiệu ESC:** quá 3 s không có `NodeStatus` (mức DroneCAN quy định), hoặc quá 200 ms không có `esc.Status`, thì coi ESC đó mất.
+- **Trước khi cất cánh:** cả 4 ESC phải có `health = OK` và báo `rpm > 0`.
+- **ESC lỗi hoặc mất:** drone vào FAULT. Lúc đang bay có vào FAULT hay không vẫn chờ người dùng chốt.
 
 ## 5. Tải bus (tính ước lượng, chưa đo)
 
-Mỗi khung 8 byte dài khoảng 135 bit, đã tính cả bit chèn (stuffing) trong trường hợp xấu.
+Một khung ID mở rộng 8 byte dài khoảng 131 bit, trường hợp xấu có thêm bit chèn thì khoảng 155 bit. Ở 125 kbit/s mỗi khung mất 1.05–1.24 ms.
 
-| Bitrate | Thời gian 1 khung | Tải với 400 khung/s |
+| Tải mỗi giây | 125 kbit/s | 500 kbit/s |
 |---|---|---|
-| 125 kbit/s | 1.08 ms | ~43 % |
-| 250 kbit/s | 0.54 ms | ~22 % |
-| **500 kbit/s** | 0.27 ms | **~11 %** |
+| RawCommand 200 Hz (200 khung) | ~25 % | ~6 % |
+| + Status 10 Hz × 4 ESC (120 khung) | **~40 %** | ~10 % |
+| + Status 20 Hz × 4 ESC (240 khung) | **~55 %** | ~14 % |
+| + Status 50 Hz × 4 ESC (600 khung) | **~100 %, không chạy được** | ~25 % |
+| Dùng RPMCommand thay RawCommand | thêm ~25 % | thêm ~6 % |
+
+NodeStatus không đáng kể (5 khung/s).
 
 ## 6. Cần đồng nghiệp xác nhận
 
-1. Firmware MCSDK có nhận lệnh tốc độ (RPM) ở 200 Hz được không? Có dốc tăng tốc (ramp) không, và ramp dài bao lâu?
-2. Giá trị `rpm_min` khi `run = 1`. Gợi ý: tốc độ thấp nhất mà motor vẫn quay ổn định theo Motor Profiler.
-3. Khi `run = 0` thì motor thả trôi (coast) hay hãm (brake)?
-4. Timeout 50 ms có được không?
-5. Các ngưỡng quá dòng, áp và nhiệt mà firmware dùng.
-6. Đo được dòng và nhiệt không? Không đo được thì gửi 0 và ghi rõ.
+1. Firmware nhận `RawCommand`, `RPMCommand`, hay cả hai? `cmd` của RawCommand đổi thành gì trong MCSDK: tốc độ, mô-men hay điện áp?
+2. Node ID của mỗi ESC cố định (bao nhiêu), hay cấp động (dynamic node ID allocation)? Nếu cấp động thì Pi phải làm allocator.
+3. `esc_index` đặt thế nào: tham số DroneCAN, hay ghi cứng trong firmware?
+4. ESC gửi `esc.Status` bao nhiêu Hz? Có chỉnh được không?
+5. Timeout lệnh là bao lâu, và sau timeout ESC có tự chạy lại không?
+6. Bitrate có chỉnh được không? Có thì chạy 500 kbit/s được không?
+7. ESC có cần `uavcan.equipment.safety.ArmingStatus` mới cho chạy không? Firmware của ArduPilot gửi message này.
+8. Bản firmware DroneCAN đã nạp vào ESC chưa? Bản sao lưu từ ESC #1 ngày 2026-11-24 không có ngắt FDCAN, nên chắc là một bản khác.
