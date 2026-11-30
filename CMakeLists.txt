@@ -39,6 +39,8 @@ add_library(drone_app STATIC
   src/hal/linux/serial_port.cpp
   src/hal/linux/bno055_protocol.cpp
   src/hal/linux/bno055_imu.cpp
+  src/hal/linux/dronecan_protocol.cpp
+  src/hal/linux/socketcan.cpp
   src/hal/fake/scripted_pilot.cpp
   src/app/config.cpp
   src/app/logger.cpp
@@ -50,6 +52,10 @@ target_link_libraries(drone_app PUBLIC Threads::Threads)
 # Chương trình trên Pi: IMU thật, chưa có motor.
 add_executable(drone_pi src/app/main_pi.cpp)
 target_link_libraries(drone_pi PRIVATE drone_app)
+
+# Làm quen từng ESC DroneCAN qua can0: quét, đọc thông tin, đặt node ID / esc_index.
+add_executable(esc_tool src/app/main_esc_tool.cpp)
+target_link_libraries(esc_tool PRIVATE drone_app)
 
 if(DRONE_WITH_GZ)
   find_package(gz-transport13 REQUIRED)
@@ -78,6 +84,7 @@ if(DRONE_TESTS)
     tests/unit/test_flight_loop.cpp
     tests/unit/test_config.cpp
     tests/unit/test_bno055.cpp
+    tests/unit/test_dronecan.cpp
   )
   target_link_libraries(unit_tests PRIVATE drone_app GTest::gtest_main)
   target_compile_definitions(unit_tests PRIVATE DRONE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
