@@ -28,6 +28,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -687,6 +688,10 @@ int cmd_joy(SocketCan* can, const Args& a) {
   std::array<double, 4> last_nonzero{-1e9, -1e9, -1e9, -1e9};
   std::array<double, 4> spin_start{-1, -1, -1, -1};
   double pct_bad_since = -1;
+  // Giới hạn quá tốc theo lệnh LỚN NHẤT trong 1 s gần nhất: hạ ga nhanh thì motor cần ~0.1–0.3 s để chậm lại
+  // (log joy_20261201_143938: 3000 → 1671 rpm đặt, motor còn 2748 → từng dừng nhầm).
+  constexpr double kOverspeedWindowS = 1.0;
+  std::array<std::deque<std::pair<double, double>>, 4> recent_set{};
   uint8_t tid = 0, arm_tid = 0;
   bool last_armed = false;
   const double t0 = now_s();
@@ -733,6 +738,9 @@ int cmd_joy(SocketCan* can, const Args& a) {
         } else {
           spin_start[i] = -1;
         }
+        auto& q = recent_set[i];
+        q.emplace_back(t, raw_cmd_to_rpm(out.cmd[i]));
+        while (!q.empty() && t - q.front().first > kOverspeedWindowS) q.pop_front();
       }
       if (can) can->send(raw_command_frame(out.cmd, static_cast<uint8_t>(a.local_node), tid));
       tid = static_cast<uint8_t>((tid + 1) & 0x1F);
@@ -759,7 +767,9 @@ int cmd_joy(SocketCan* can, const Args& a) {
             if (t - spin_start[sel] > kStatusTimeout) joy.trip("mất esc.Status của M" + std::to_string(sel + 1));
           } else {
             const double run = t - spin_start[sel];
-            const double lim = run < kRevupS ? 1.25 * kRevupRpm : 1.5 * raw_cmd_to_rpm(c) + 300;
+            double ref = 0;
+            for (const auto& [ts, r] : recent_set[sel]) ref = std::max(ref, r);
+            const double lim = run < kRevupS ? 1.25 * kRevupRpm : 1.5 * ref + 300;
             if (e.st->rpm > lim)
               joy.trip("M" + std::to_string(sel + 1) + " rpm " + std::to_string(e.st->rpm) + " > " +
                        std::to_string(static_cast<int>(lim)));
