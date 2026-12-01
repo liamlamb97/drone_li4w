@@ -29,10 +29,15 @@ class Joy : public ::testing::Test {
     }
     return last;
   }
+  // Mũi tên: ↑ M1, ↓ M2, ← M3, → M4 (đã ghi trên Pi).
+  void dpad(int m) {
+    raw.axes[kJoyAxisDpadV] = m == 0 ? -32767 : m == 1 ? 32767 : 0;
+    raw.axes[kJoyAxisDpadH] = m == 2 ? -32767 : m == 3 ? 32767 : 0;
+  }
   void select(int m) {
-    press(m, true);
+    dpad(m);
     run(0.02);
-    press(m, false);
+    raw.axes[kJoyAxisDpadV] = raw.axes[kJoyAxisDpadH] = 0;
     run(0.02);
   }
   void combo(double seconds) {
@@ -183,9 +188,19 @@ TEST_F(Joy, PullingStickToBottomDisarmsOnlyAfterThrottleWasUsed) {
   EXPECT_FALSE(run(0.1).armed);
 }
 
+TEST_F(Joy, DpadSelectsMotorsInRecordedOrder) {
+  for (int m = 0; m < 4; ++m) {
+    select(m);
+    EXPECT_EQ(last.selected, m);
+  }
+  press(0, true);  // nút tròn không còn chọn motor
+  run(0.02);
+  EXPECT_EQ(last.selected, 3);
+}
+
 TEST_F(Joy, CannotSwitchMotorWhileArmed) {
   arm(0);
-  press(2, true);
+  dpad(2);
   stick(1);
   const auto o = run(0.02);
   EXPECT_EQ(o.selected, 0);
@@ -194,8 +209,9 @@ TEST_F(Joy, CannotSwitchMotorWhileArmed) {
 
 TEST_F(Joy, MaxRpmIsHardCapped) {
   JoyMotorTest wild(p, 99999);
-  raw.buttons = 1u << 0;
+  dpad(0);
   wild.update(raw, 0.0);
+  dpad(-1);
   raw.buttons = (1u << p.button_arm_a) | (1u << p.button_arm_b);
   stick(-1);
   wild.update(raw, 0.1);

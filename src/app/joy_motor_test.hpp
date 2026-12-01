@@ -1,7 +1,7 @@
 #pragma once
 // Thử motor bằng tay cầm trên bàn (esc_tool joy), kiểu "Motor Test" của ArduPilot. Thuần: không I/O.
 //
-//   nút 1..4 (button 0..3)  chọn M1..M4 (chỉ khi đang DISARMED)
+//   mũi tên ↑ ↓ ← →          chọn M1 M2 M3 M4 (chỉ khi đang DISARMED)
 //   giữ L2 + R2 ≥ 1 s        ARM (cần trái phải ở nửa dưới, đã chọn motor) / giữ lại ≥ 1 s: DISARM
 //   cần trái nửa trên        ga 1000 → max_rpm (nửa dưới = 0)
 //   kéo cần trái xuống đáy   DISARM (chỉ sau khi đã đẩy ga lên ít nhất một lần kể từ lúc ARM)
@@ -22,6 +22,9 @@ namespace drone {
 constexpr double kJoyMaxRpmLimit = 5000;  // [chon] không cờ nào vượt qua
 constexpr double kJoyAutoDisarmS = 10.0;  // [chon] người dùng 2026-12-01 (mặc định, đổi được)
 constexpr double kJoyDisarmStick = -0.9;  // [chon] cần trái ≤ 90 % hành trình dưới = "đáy"
+// Mũi tên (D-pad) của tay cầm DragonRise 0079:181c: [do_thuc_te] ghi trên Pi 2026-12-01.
+constexpr int kJoyAxisDpadV = 7;  // ↑ = −32767, ↓ = +32767
+constexpr int kJoyAxisDpadH = 6;  // ← = −32767, → = +32767
 
 struct JoyMotorOut {
   std::array<int16_t, 4> cmd{0, 0, 0, 0};  // RawCommand theo esc_index

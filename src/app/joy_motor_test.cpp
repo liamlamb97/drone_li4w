@@ -52,11 +52,15 @@ JoyMotorOut JoyMotorTest::update(const RawPilot& raw, double t) {
   }
 
   if (!armed_) {
-    if (c && !killed_)
-      for (int b = 0; b < 4; ++b)
-        if (raw.button(b)) selected_ = b;
+    if (c && !killed_) {
+      const int v = raw.axes[kJoyAxisDpadV], h = raw.axes[kJoyAxisDpadH];
+      if (v < -16000) selected_ = 0;       // ↑ M1
+      else if (v > 16000) selected_ = 1;   // ↓ M2
+      else if (h < -16000) selected_ = 2;  // ← M3
+      else if (h > 16000) selected_ = 3;   // → M4
+    }
     if (gesture && !killed_) {
-      if (selected_ < 0) why_ = "chưa chọn motor (nút 1..4)";
+      if (selected_ < 0) why_ = "chưa chọn motor (mũi tên)";
       else if (throttle > 0) why_ = "cần trái phải ở nửa dưới khi ARM";
       else {
         armed_ = true;
@@ -79,7 +83,7 @@ JoyMotorOut JoyMotorTest::update(const RawPilot& raw, double t) {
   } else if (killed_) {
     out.status = "DỪNG (" + why_ + "): thả hết nút để mở khóa";
   } else if (!armed_) {
-    std::string base = selected_ < 0 ? "Bấm nút 1..4 chọn motor" : "DISARMED: giữ L2 + R2 1 s (cần trái ở đáy) để ARM";
+    std::string base = selected_ < 0 ? "Bấm mũi tên chọn motor: ↑M1 ↓M2 ←M3 →M4" : "DISARMED: giữ L2 + R2 1 s (cần trái ở đáy) để ARM";
     out.status = why_.empty() ? base : base + " [" + why_ + "]";
   } else {
     out.armed = true;
