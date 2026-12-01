@@ -199,10 +199,32 @@ std::vector<uint8_t> encode_raw_command(const std::array<int16_t, 4>& cmd) {
   return w.bytes();
 }
 
+std::array<int, 4> decode_raw_command_esc_firmware(const std::vector<uint8_t>& payload) {
+  std::array<int, 4> out{};
+  for (int i = 0; i < 4; ++i) {
+    int v = 0;
+    for (int k = 0; k < 14; ++k) {
+      const std::size_t bit = static_cast<std::size_t>(14 * i + k);
+      const bool b = bit / 8 < payload.size() && ((payload[bit / 8] >> (7 - bit % 8)) & 1);
+      v = (v << 1) | (b ? 1 : 0);
+    }
+    if (v >= 8192) v -= 16384;
+    out[static_cast<std::size_t>(i)] = v < 0 ? 0 : v;
+  }
+  return out;
+}
+
 std::optional<std::array<int16_t, 4>> single_motor_command(int esc_index, int cmd) {
   if (esc_index < 0 || esc_index > 3 || cmd < 1 || cmd > kSpinCmdMax) return std::nullopt;
   std::array<int16_t, 4> out{0, 0, 0, 0};
   out[static_cast<std::size_t>(esc_index)] = static_cast<int16_t>(cmd);
+  // An toàn với cả hai cách đọc: chuẩn DroneCAN và cách firmware hiện tại đang đọc.
+  const auto fw = decode_raw_command_esc_firmware(encode_raw_command(out));
+  for (int i = 0; i < 4; ++i) {
+    const int v = fw[static_cast<std::size_t>(i)];
+    if (i != esc_index && v != 0) return std::nullopt;
+    if (v > kSpinCmdMax) return std::nullopt;
+  }
   return out;
 }
 

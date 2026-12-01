@@ -232,7 +232,7 @@ TEST(DroneCan, SingleMotorCommandEnforcesHardLimits) {
   EXPECT_FALSE(single_motor_command(-1, 100));
   EXPECT_FALSE(single_motor_command(4, 100));
   for (int idx = 0; idx < 4; ++idx) {
-    for (int c : {1, 300, kSpinCmdMax}) {
+    for (int c : {1, 5, 256}) {
       const auto cmd = single_motor_command(idx, c);
       ASSERT_TRUE(cmd);
       for (int i = 0; i < 4; ++i) EXPECT_EQ((*cmd)[i], i == idx ? c : 0);
@@ -242,7 +242,7 @@ TEST(DroneCan, SingleMotorCommandEnforcesHardLimits) {
 
 TEST(DroneCan, SpinFrameCarriesOnlyTheChosenMotor) {
   // pydronecan: RawCommand(cmd=[0, 300, 0, 0]) từ node 126, transfer_id 9.
-  const auto f = raw_command_frame(*single_motor_command(1, 300), 126, 9);
+  const auto f = raw_command_frame({0, 300, 0, 0}, 126, 9);
   EXPECT_EQ(f.id, 0x1004067eu);
   EXPECT_EQ(hex_of(f), "0000b010000000c9");
 }
@@ -252,4 +252,25 @@ TEST(DroneCan, EstimatedRpmFollowsFirmwareMapping) {
   EXPECT_NEAR(estimated_rpm(1), 1001.1, 0.1);
   EXPECT_NEAR(estimated_rpm(8191), 10266.0, 1e-9);
   EXPECT_LT(estimated_rpm(kSpinCmdMax), 2200.0);
+}
+
+// Vector: payload chuẩn (pydronecan) cho [0, c, 0, 0] → giá trị firmware hiện tại đọc ra ở vị trí 1.
+TEST(DroneCan, EscFirmwareMisreadsStandardRawCommand) {
+  EXPECT_EQ(decode_raw_command_esc_firmware(encode_raw_command({0, 900, 0, 0}))[1], 0);    // âm → kẹp 0
+  EXPECT_EQ(decode_raw_command_esc_firmware(encode_raw_command({0, 300, 0, 0}))[1], 2817);
+  EXPECT_EQ(decode_raw_command_esc_firmware(encode_raw_command({0, 100, 0, 0}))[1], 6400);
+  EXPECT_EQ(decode_raw_command_esc_firmware(encode_raw_command({0, 50, 0, 0}))[1], 3200);
+  EXPECT_EQ(decode_raw_command_esc_firmware(encode_raw_command({0, 256, 0, 0}))[1], 1);
+  EXPECT_EQ(decode_raw_command_esc_firmware(encode_raw_command({0, 0, 0, 0})), (std::array<int, 4>{0, 0, 0, 0}));
+}
+
+TEST(DroneCan, SpinRefusesCommandsTheFirmwareWouldReadAsLarge) {
+  for (int c : {50, 100, 300}) EXPECT_FALSE(single_motor_command(1, c)) << c;
+  // Mọi cmd được chấp nhận: firmware đọc ra ≤ trần và chỉ ở đúng vị trí.
+  for (int idx = 0; idx < 4; ++idx)
+    for (int c = 1; c <= kSpinCmdMax; ++c)
+      if (const auto cmd = single_motor_command(idx, c)) {
+        const auto fw = decode_raw_command_esc_firmware(encode_raw_command(*cmd));
+        for (int i = 0; i < 4; ++i) EXPECT_LE(fw[i], i == idx ? kSpinCmdMax : 0) << idx << " " << c;
+      }
 }

@@ -111,7 +111,12 @@ std::vector<uint8_t> encode_raw_command(const std::array<int16_t, 4>& cmd);
 // Lệnh quay thử một motor (esc_tool spin). Giới hạn cứng, không có cờ nào vượt qua.
 constexpr int kSpinCmdMax = 1000;
 constexpr double kSpinMaxSeconds = 5.0;
-// cmd chỉ ở vị trí esc_index, các vị trí khác 0. nullopt khi esc_index ngoài 0..3 hoặc cmd ngoài 1..kSpinCmdMax.
+// Firmware ESC hiện tại (dronecan_core.c:130-161, theo đọc source) giải mã RawCommand SAI chuẩn: đọc 14 bit
+// liên tiếp MSB-first như số big-endian, có dấu, rồi kẹp < 0 về 0. Với khung chuẩn (libcanard / ArduPilot),
+// giá trị v bị đọc thành (v & 0xFF) << 6 | v >> 8, ví dụ cmd 100 → 6400 (~78 % ga).
+std::array<int, 4> decode_raw_command_esc_firmware(const std::vector<uint8_t>& payload);
+// cmd chỉ ở vị trí esc_index, các vị trí khác 0. nullopt khi esc_index ngoài 0..3, cmd ngoài 1..kSpinCmdMax,
+// hoặc khi cách giải mã của firmware hiện tại đọc khung đó ra giá trị > kSpinCmdMax / sai vị trí.
 std::optional<std::array<int16_t, 4>> single_motor_command(int esc_index, int cmd);
 // Tốc độ đặt ước lượng theo source firmware: cmd 1..8191 → 1000..10266 rpm, tuyến tính. Chưa đo.
 double estimated_rpm(int cmd);

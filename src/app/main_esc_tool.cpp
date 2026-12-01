@@ -106,7 +106,10 @@ Args parse(int argc, char** argv) {
   if (a.cmd == "spin") {
     if (a.esc_index < 0 || a.esc_index > 3) usage("--esc-index phải trong 0..3 (M1..M4 = 0..3)");
     if (!single_motor_command(a.esc_index, a.spin_cmd))
-      usage("--cmd phải trong 1.." + std::to_string(kSpinCmdMax));
+      usage("--cmd phải trong 1.." + std::to_string(kSpinCmdMax) +
+            " VÀ an toàn với cách firmware hiện tại giải mã sai RawCommand\n"
+            "  (ví dụ cmd 100 bị đọc thành ~78 % ga). Dùng được: 1..15, 256..271, 512..527, 768..783 và vài giá trị\n"
+            "  mà firmware đọc ra âm (→ 0). Xem decode_raw_command_esc_firmware().");
     // Rev-up của firmware mất ~1.8 s (mọi cmd), nên mặc định 4 s để thấy cả lúc chạy kín vòng.
     if (!a.seconds_set) a.seconds = 4.0;
     if (a.seconds <= 0 || a.seconds > kSpinMaxSeconds) usage("--seconds phải trong (0, 5]");
