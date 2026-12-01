@@ -9,52 +9,86 @@ namespace drone {
 JoyMotorTest::JoyMotorTest(const Params& p, double max_rpm)
     : p_(p), max_rpm_(std::clamp(max_rpm, 1000.0, kJoyMaxRpmLimit)) {}
 
-void JoyMotorTest::trip(const std::string& why) {
-  killed_ = true;
-  enabled_ = false;
-  trip_why_ = why;
+void JoyMotorTest::disarm(const std::string& why) {
+  armed_ = false;
+  idle_since_ = -1;
+  throttled_ = false;
+  why_ = why;
 }
 
-JoyMotorOut JoyMotorTest::update(const RawPilot& raw) {
+void JoyMotorTest::trip(const std::string& why) {
+  killed_ = true;
+  disarm(why);
+}
+
+JoyMotorOut JoyMotorTest::update(const RawPilot& raw, double t) {
   JoyMotorOut out;
-  const bool r2 = raw.connected && raw.button(p_.button_arm_b);
-  const bool kill = raw.connected && raw.button(p_.button_kill);
+  const bool c = raw.connected;
+  const bool combo = c && raw.button(p_.button_arm_a) && raw.button(p_.button_arm_b);
+  const bool kill = c && raw.button(p_.button_kill);
   // Cần trái dọc: lên = âm. s ∈ [-1, 1], nửa trên → ga 0..1.
-  const double s = raw.connected ? -raw.axes[static_cast<std::size_t>(p_.axis_climb)] / 32767.0 : -1.0;
+  const double s = c ? -raw.axes[static_cast<std::size_t>(p_.axis_climb)] / 32767.0 : -1.0;
   const double throttle = std::clamp(s, 0.0, 1.0);
 
-  if (kill) trip("KILL (L1)");
-  if (killed_ && !kill && !r2) {
-    killed_ = false;  // thả hết nút: mở khóa
-    trip_why_.clear();
+  // Cử chỉ L2 + R2: bắn đúng 1 lần mỗi lần giữ đủ lâu.
+  bool gesture = false;
+  if (!combo) {
+    combo_since_ = -1;
+    combo_used_ = false;
+  } else {
+    if (combo_since_ < 0) combo_since_ = t;
+    if (!combo_used_ && t - combo_since_ >= p_.arm_hold_s) {
+      combo_used_ = true;
+      gesture = true;
+    }
   }
 
-  if (!r2) {
-    enabled_ = false;
-    for (int b = 0; b < 4; ++b)  // chỉ đổi motor khi không giữ R2
-      if (raw.connected && raw.button(b)) selected_ = b;
-  } else if (!r2_prev_ && !killed_ && selected_ >= 0 && throttle == 0.0) {
-    enabled_ = true;  // bắt đầu hợp lệ: vừa bấm R2, cần ở nửa dưới
+  if (!c) {
+    if (armed_) disarm("mất tay cầm");
+  } else if (kill) {
+    trip("KILL (L1)");
+  } else if (killed_ && !combo) {
+    killed_ = false;  // thả L1 và L2 + R2: mở khóa
   }
-  r2_prev_ = r2;
+
+  if (!armed_) {
+    if (c && !killed_)
+      for (int b = 0; b < 4; ++b)
+        if (raw.button(b)) selected_ = b;
+    if (gesture && !killed_) {
+      if (selected_ < 0) why_ = "chưa chọn motor (nút 1..4)";
+      else if (throttle > 0) why_ = "cần trái phải ở nửa dưới khi ARM";
+      else {
+        armed_ = true;
+        why_.clear();
+        idle_since_ = t;
+      }
+    }
+  } else {
+    if (throttle > 0) throttled_ = true;
+    if (gesture) disarm("DISARM (L2 + R2)");
+    else if (throttled_ && s <= kJoyDisarmStick) disarm("DISARM: cần trái xuống đáy");
+    else if (throttle > 0) idle_since_ = -1;
+    else if (idle_since_ < 0) idle_since_ = t;
+    else if (t - idle_since_ >= kJoyAutoDisarmS) disarm("tự DISARM: ga 0 quá 10 s");
+  }
 
   out.selected = selected_;
-  if (!raw.connected) {
-    out.status = "MẤT TAY CẦM: dừng";
+  if (!c) {
+    out.status = "MẤT TAY CẦM: DISARMED";
   } else if (killed_) {
-    out.status = "DỪNG (" + trip_why_ + "): thả hết nút để mở khóa";
-  } else if (selected_ < 0) {
-    out.status = "Bấm nút 1..4 để chọn motor";
-  } else if (!enabled_) {
-    out.status = r2 ? "Thả R2, đưa cần trái xuống đáy, rồi giữ R2 lại" : "Giữ R2 (cần trái ở đáy) để cho phép quay";
+    out.status = "DỪNG (" + why_ + "): thả hết nút để mở khóa";
+  } else if (!armed_) {
+    std::string base = selected_ < 0 ? "Bấm nút 1..4 chọn motor" : "DISARMED: giữ L2 + R2 1 s (cần trái ở đáy) để ARM";
+    out.status = why_.empty() ? base : base + " [" + why_ + "]";
   } else {
     out.armed = true;
     if (throttle > 0) {
       out.rpm = 1000.0 + throttle * (max_rpm_ - 1000.0);
       out.cmd[static_cast<std::size_t>(selected_)] = static_cast<int16_t>(dronecan::rpm_to_raw_cmd(out.rpm));
-      out.status = "QUAY";
+      out.status = "ARMED, QUAY";
     } else {
-      out.status = "Sẵn sàng: đẩy cần trái lên để tăng ga";
+      out.status = throttled_ ? "ARMED: ga 0 (kéo cần xuống đáy để DISARM)" : "ARMED: đẩy cần trái lên để tăng ga";
     }
   }
   return out;

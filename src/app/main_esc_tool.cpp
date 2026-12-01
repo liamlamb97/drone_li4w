@@ -8,8 +8,8 @@
 //                                                    quay thử MỘT motor (cmd ≤ 1000, ≤ 5 s) để xem chiều quay
 //                  [--test-no-arming-status]          chỉ để test: không gửi ArmingStatus
 //   esc_tool joy   [--js /dev/input/js0] [--max-rpm 3000] [--seconds 600]
-//                                                    thử từng motor bằng tay cầm: nút 1..4 chọn, GIỮ R2 cho phép,
-//                                                    cần trái nửa trên = ga, L1 = KILL
+//                                                    thử từng motor bằng tay cầm: nút 1..4 chọn, giữ L2+R2 1 s
+//                                                    = ARM, cần trái nửa trên = ga, kéo xuống đáy = DISARM, L1 = KILL
 //   esc_tool idle  [--seconds 600]                   gửi RawCommand 4 × 0 ở 50 Hz: ESC thấy có tín hiệu
 //                                                    (hết báo mất tín hiệu) nhưng motor dừng
 // Chung: --iface can0, --local-node 126 (node ID của Pi).
@@ -664,8 +664,9 @@ int cmd_joy(SocketCan& can, const Args& a) {
   JoyMotorTest joy(p, max_rpm);
   const double seconds = a.seconds_set ? a.seconds : 600.0;
   std::printf("esc_tool joy trên %s, tay cầm %s, trần %.0f rpm, tối đa %.0f s. ĐÃ THÁO CÁNH?\n"
-              "  Nút 1..4 chọn M1..M4 · GIỮ R2 (cần trái ở đáy) cho phép · cần trái nửa trên = ga · L1 = KILL\n"
-              "  Thả R2 = dừng. Ctrl+C = thoát (gửi 0 + DISARMED %.1f s).\n",
+              "  Nút 1..4 chọn M1..M4 · giữ L2+R2 1 s (cần trái ở đáy) = ARM · cần trái nửa trên = ga\n"
+              "  Kéo cần trái xuống đáy (sau khi đã tăng ga) hoặc giữ L2+R2 1 s = DISARM · L1 = KILL\n"
+              "  Ga 0 quá 10 s = tự DISARM · Ctrl+C = thoát (gửi 0 + DISARMED %.1f s).\n",
               a.iface.c_str(), a.js.c_str(), max_rpm, seconds, kShutdown);
 
   Reassembler re(known_signature);
@@ -684,7 +685,7 @@ int cmd_joy(SocketCan& can, const Args& a) {
   while (!g_stop && now_s() - t0 < seconds) {
     const double t = now_s();
     if (t >= next_send) {
-      out = joy.update(js.poll());
+      out = joy.update(js.poll(), t - t0);
       for (int i = 0; i < 4; ++i) {
         if (out.cmd[i] != 0) {
           if (spin_start[i] < 0) spin_start[i] = t;

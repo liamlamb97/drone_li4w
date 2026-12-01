@@ -1,12 +1,13 @@
 #pragma once
 // Thử motor bằng tay cầm trên bàn (esc_tool joy), kiểu "Motor Test" của ArduPilot. Thuần: không I/O.
 //
-//   nút 1..4 (button 0..3)  chọn M1..M4 (chỉ khi KHÔNG giữ R2)
-//   giữ R2                   cho phép quay; chỉ bắt đầu khi lúc bấm R2 cần trái ở nửa dưới
+//   nút 1..4 (button 0..3)  chọn M1..M4 (chỉ khi đang DISARMED)
+//   giữ L2 + R2 ≥ 1 s        ARM (cần trái phải ở nửa dưới, đã chọn motor) / giữ lại ≥ 1 s: DISARM
 //   cần trái nửa trên        ga 1000 → max_rpm (nửa dưới = 0)
-//   thả R2                   cmd 0 + DISARMED ngay
-//   L1                       KILL, khóa tới khi thả L1 và R2
-//   mất tay cầm              như thả R2
+//   kéo cần trái xuống đáy   DISARM (chỉ sau khi đã đẩy ga lên ít nhất một lần kể từ lúc ARM)
+//   L1                       KILL: disarm, khóa tới khi thả L1 và thả L2 + R2
+//   mất tay cầm              disarm
+//   ga 0 liên tục 10 s       tự disarm
 // Chỉ motor đang chọn khác 0. Trần max_rpm kẹp cứng ≤ kJoyMaxRpmLimit.
 
 #include <array>
@@ -19,6 +20,8 @@
 namespace drone {
 
 constexpr double kJoyMaxRpmLimit = 5000;  // [chon] không cờ nào vượt qua
+constexpr double kJoyAutoDisarmS = 10.0;  // [chon] người dùng 2026-12-01 (mặc định, đổi được)
+constexpr double kJoyDisarmStick = -0.9;  // [chon] cần trái ≤ 90 % hành trình dưới = "đáy"
 
 struct JoyMotorOut {
   std::array<int16_t, 4> cmd{0, 0, 0, 0};  // RawCommand theo esc_index
@@ -31,18 +34,23 @@ struct JoyMotorOut {
 class JoyMotorTest {
  public:
   JoyMotorTest(const Params& p, double max_rpm);
-  JoyMotorOut update(const RawPilot& raw);
+  JoyMotorOut update(const RawPilot& raw, double t);  // t: s, tăng dần
   // Dừng từ bên ngoài (ESC báo bất thường). Khóa như KILL.
   void trip(const std::string& why);
 
  private:
+  void disarm(const std::string& why);
+
   const Params& p_;
   double max_rpm_;
   int selected_ = -1;
-  bool enabled_ = false;       // R2 đang giữ và đã bắt đầu hợp lệ
-  bool r2_prev_ = false;
-  bool killed_ = false;        // KILL / trip: khóa tới khi thả L1 và R2
-  std::string trip_why_;
+  bool armed_ = false;
+  double combo_since_ = -1;   // lúc bắt đầu giữ L2 + R2
+  bool combo_used_ = false;   // lần giữ này đã dùng, phải thả ra mới tính lần sau
+  double idle_since_ = -1;    // lúc ga về 0 khi đang ARM
+  bool throttled_ = false;    // đã đẩy ga > 0 kể từ lúc ARM (mới cho DISARM bằng cần)
+  bool killed_ = false;       // KILL / trip: khóa tới khi thả L1 và L2 + R2
+  std::string why_;           // lý do disarm / dừng gần nhất
 };
 
 }  // namespace drone
