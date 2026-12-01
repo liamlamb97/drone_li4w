@@ -127,6 +127,12 @@ constexpr uint16_t kArmingStatusDtid = 1100;
 constexpr uint8_t kArmingDisarmed = 0;
 constexpr uint8_t kArmingFullyArmed = 255;
 CanFrame arming_status_frame(uint8_t status, uint8_t src, uint8_t transfer_id);
+// Đổi tốc độ ↔ cmd theo firmware ESC (esc.c:206-216, dronecan_core.c:203): cmd 1..8191 → 1000..10266 rpm.
+// rpm ≤ 0 → 0 (dừng); rpm > 0 → clamp(round((rpm − 1000)·8191/9266), 1, 8191).
+int rpm_to_raw_cmd(double rpm);
+double raw_cmd_to_rpm(int cmd);
+// Ga % ESC báo trong esc.Status cho cmd đó (dronecan.c:44-48, chia nguyên trên tick 170 MHz).
+int expected_power_pct(int cmd);
 // Khung RawCommand 4 × 0 (dừng mọi motor) từ nút src. Lệnh idle chỉ được gửi khung này.
 CanFrame stop_command_frame(uint8_t src, uint8_t transfer_id);
 

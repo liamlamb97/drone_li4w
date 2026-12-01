@@ -282,3 +282,17 @@ TEST(DroneCan, ArmingStatusMatchesPydronecan) {
   f = arming_status_frame(kArmingFullyArmed, 126, 3);
   EXPECT_EQ(hex_of(f), "ffc3");
 }
+
+TEST(DroneCan, RpmToRawCmdFollowsFirmwareMapping) {
+  EXPECT_EQ(rpm_to_raw_cmd(0), 0);
+  EXPECT_EQ(rpm_to_raw_cmd(-5), 0);
+  EXPECT_EQ(rpm_to_raw_cmd(500), 1);       // > 0 nhưng dưới 1000: lệnh nhỏ nhất
+  EXPECT_EQ(rpm_to_raw_cmd(1000), 1);
+  EXPECT_EQ(rpm_to_raw_cmd(1856), 757);
+  EXPECT_EQ(rpm_to_raw_cmd(3000), 1768);
+  EXPECT_EQ(rpm_to_raw_cmd(20000), 8191);
+  EXPECT_EQ(expected_power_pct(256), 3);   // đo 2026-12-01 trên M1–M4
+  EXPECT_EQ(expected_power_pct(0), 0);
+  EXPECT_EQ(expected_power_pct(757), 9);
+  EXPECT_NEAR(raw_cmd_to_rpm(256), 1289.6, 0.5);
+}

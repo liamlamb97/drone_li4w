@@ -1,5 +1,6 @@
 #include "hal/linux/dronecan_protocol.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 
@@ -238,6 +239,20 @@ CanFrame raw_command_frame(const std::array<int16_t, 4>& cmd, uint8_t src, uint8
   t.transfer_id = transfer_id;
   t.payload = encode_raw_command(cmd);
   return encode(t, 0).front();
+}
+
+int rpm_to_raw_cmd(double rpm) {
+  if (!(rpm > 0)) return 0;
+  const double c = std::round((rpm - 1000.0) * 8191.0 / 9266.0);
+  return static_cast<int>(std::clamp(c, 1.0, 8191.0));
+}
+
+double raw_cmd_to_rpm(int cmd) { return cmd <= 0 ? 0.0 : 1000.0 + 9266.0 * cmd / 8191.0; }
+
+int expected_power_pct(int cmd) {
+  if (cmd <= 0) return 0;
+  const long ton_off = static_cast<long>(cmd) * 147900L / 8191L;
+  return static_cast<int>(ton_off * 100L / 147900L);
 }
 
 CanFrame arming_status_frame(uint8_t status, uint8_t src, uint8_t transfer_id) {

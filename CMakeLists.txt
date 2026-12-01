@@ -44,6 +44,7 @@ add_library(drone_app STATIC
   src/hal/fake/scripted_pilot.cpp
   src/app/config.cpp
   src/app/logger.cpp
+  src/app/joy_motor_test.cpp
 )
 target_link_libraries(drone_app PUBLIC drone_core)
 find_package(Threads REQUIRED)
@@ -85,6 +86,7 @@ if(DRONE_TESTS)
     tests/unit/test_config.cpp
     tests/unit/test_bno055.cpp
     tests/unit/test_dronecan.cpp
+    tests/unit/test_joy_motor_test.cpp
   )
   target_link_libraries(unit_tests PRIVATE drone_app GTest::gtest_main)
   target_compile_definitions(unit_tests PRIVATE DRONE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")

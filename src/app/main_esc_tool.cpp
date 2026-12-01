@@ -7,6 +7,9 @@
 //   esc_tool spin  --esc-index K --cmd C [--seconds 4]
 //                                                    quay thử MỘT motor (cmd ≤ 1000, ≤ 5 s) để xem chiều quay
 //                  [--test-no-arming-status]          chỉ để test: không gửi ArmingStatus
+//   esc_tool joy   [--js /dev/input/js0] [--max-rpm 3000] [--seconds 600]
+//                                                    thử từng motor bằng tay cầm: nút 1..4 chọn, GIỮ R2 cho phép,
+//                                                    cần trái nửa trên = ga, L1 = KILL
 //   esc_tool idle  [--seconds 600]                   gửi RawCommand 4 × 0 ở 50 Hz: ESC thấy có tín hiệu
 //                                                    (hết báo mất tín hiệu) nhưng motor dừng
 // Chung: --iface can0, --local-node 126 (node ID của Pi).
@@ -28,7 +31,10 @@
 #include <set>
 #include <string>
 
+#include "app/joy_motor_test.hpp"
+#include "core/params.hpp"
 #include "hal/linux/dronecan_protocol.hpp"
+#include "hal/linux/joystick.hpp"
 #include "hal/linux/socketcan.hpp"
 
 using namespace drone;
@@ -42,6 +48,8 @@ constexpr int kFirmwareFallbackNode = 65;
 struct Args {
   std::string cmd;
   std::string iface = "can0";
+  std::string js = "/dev/input/js0";
+  double max_rpm = 3000;
   int local_node = 126;
   double seconds = 3.0;
   bool seconds_set = false;
@@ -59,6 +67,7 @@ struct Args {
             << "  esc_tool info  [--node N]\n"
             << "  esc_tool setid --node-id M --esc-index K [--node N] [--yes]\n"
             << "  esc_tool spin  --esc-index K --cmd C [--seconds 4]\n"
+            << "  esc_tool joy   [--js /dev/input/js0] [--max-rpm 3000] [--seconds 600]\n"
             << "  esc_tool idle  [--seconds 600]\n"
             << "  chung: --iface can0 --local-node 126\n";
   std::exit(2);
@@ -78,7 +87,8 @@ Args parse(int argc, char** argv) {
   if (argc < 2) usage("thiếu lệnh");
   Args a;
   a.cmd = argv[1];
-  if (a.cmd != "scan" && a.cmd != "info" && a.cmd != "setid" && a.cmd != "idle" && a.cmd != "spin") usage("không hiểu lệnh: " + a.cmd);
+  if (a.cmd != "scan" && a.cmd != "info" && a.cmd != "setid" && a.cmd != "idle" && a.cmd != "spin" &&
+      a.cmd != "joy") usage("không hiểu lệnh: " + a.cmd);
   for (int i = 2; i < argc; ++i) {
     const std::string k = argv[i];
     auto val = [&]() -> std::string {
@@ -97,6 +107,8 @@ Args parse(int argc, char** argv) {
     else if (k == "--yes") a.yes = true;
     else if (k == "--test-no-arming-status") a.no_arming = true;
     else if (k == "--cmd") a.spin_cmd = to_int(val(), k);
+    else if (k == "--js") a.js = val();
+    else if (k == "--max-rpm") a.max_rpm = std::stod(val());
     else usage("không hiểu tham số: " + k);
   }
   if (a.local_node < 1 || a.local_node > 127) usage("--local-node phải trong 1..127");
@@ -635,6 +647,140 @@ int cmd_spin(SocketCan& can, const Args& a) {
   return rc;
 }
 
+
+// Thử motor bằng tay cầm (JoyMotorTest). 50 Hz RawCommand, ArmingStatus 10 Hz và ngay khi đổi.
+// Tự dừng (trip) khi: motor khác quay, ga % ESC báo không khớp, rpm vượt giới hạn, mất esc.Status.
+int cmd_joy(SocketCan& can, const Args& a) {
+  constexpr double kPeriod = 0.02, kShutdown = 0.5;
+  constexpr double kRevupS = 2.5, kRevupRpm = 4106, kStatusTimeout = 0.4, kPctBadS = 0.5, kOtherQuietS = 3.0;
+  std::signal(SIGINT, on_signal);
+  std::signal(SIGTERM, on_signal);
+  std::signal(SIGHUP, on_signal);
+  const double max_rpm = std::clamp(a.max_rpm, 1000.0, kJoyMaxRpmLimit);
+  if (a.max_rpm > kJoyMaxRpmLimit)
+    std::printf("! --max-rpm kẹp về %.0f (giới hạn cứng)\n", kJoyMaxRpmLimit);
+  Params p;
+  Joystick js(a.js);
+  JoyMotorTest joy(p, max_rpm);
+  const double seconds = a.seconds_set ? a.seconds : 600.0;
+  std::printf("esc_tool joy trên %s, tay cầm %s, trần %.0f rpm, tối đa %.0f s. ĐÃ THÁO CÁNH?\n"
+              "  Nút 1..4 chọn M1..M4 · GIỮ R2 (cần trái ở đáy) cho phép · cần trái nửa trên = ga · L1 = KILL\n"
+              "  Thả R2 = dừng. Ctrl+C = thoát (gửi 0 + DISARMED %.1f s).\n",
+              a.iface.c_str(), a.js.c_str(), max_rpm, seconds, kShutdown);
+
+  Reassembler re(known_signature);
+  struct Esc { std::optional<EscStatus> st; double t = -1; };
+  std::array<Esc, 4> esc{};
+  std::array<double, 4> last_nonzero{-1e9, -1e9, -1e9, -1e9};
+  std::array<double, 4> spin_start{-1, -1, -1, -1};
+  double pct_bad_since = -1;
+  uint8_t tid = 0, arm_tid = 0;
+  bool last_armed = false;
+  const double t0 = now_s();
+  double next_send = t0, next_arm = t0, next_print = t0;
+  JoyMotorOut out;
+  std::string last_status;
+
+  while (!g_stop && now_s() - t0 < seconds) {
+    const double t = now_s();
+    if (t >= next_send) {
+      out = joy.update(js.poll());
+      for (int i = 0; i < 4; ++i) {
+        if (out.cmd[i] != 0) {
+          if (spin_start[i] < 0) spin_start[i] = t;
+          last_nonzero[i] = t;
+        } else {
+          spin_start[i] = -1;
+        }
+      }
+      can.send(raw_command_frame(out.cmd, static_cast<uint8_t>(a.local_node), tid));
+      tid = static_cast<uint8_t>((tid + 1) & 0x1F);
+      if (out.armed != last_armed || t >= next_arm) {
+        can.send(arming_status_frame(out.armed ? kArmingFullyArmed : kArmingDisarmed,
+                                     static_cast<uint8_t>(a.local_node), arm_tid));
+        arm_tid = static_cast<uint8_t>((arm_tid + 1) & 0x1F);
+        next_arm = t + 0.1;
+        last_armed = out.armed;
+      }
+      next_send += kPeriod;
+      if (next_send < t) next_send = t + kPeriod;
+
+      // Giám sát: chỉ khi đang cho quay.
+      const int sel = out.selected;
+      if (out.armed && sel >= 0) {
+        for (int i = 0; i < 4; ++i)
+          if (i != sel && esc[i].st && esc[i].st->rpm > 0 && t - last_nonzero[i] > kOtherQuietS)
+            joy.trip("M" + std::to_string(i + 1) + " quay dù không được chọn");
+        const int c = out.cmd[sel];
+        if (c > 0) {
+          const Esc& e = esc[sel];
+          if (e.t < 0 || t - e.t > kStatusTimeout) {
+            if (t - spin_start[sel] > kStatusTimeout) joy.trip("mất esc.Status của M" + std::to_string(sel + 1));
+          } else {
+            const double run = t - spin_start[sel];
+            const double lim = run < kRevupS ? 1.25 * kRevupRpm : 1.5 * raw_cmd_to_rpm(c) + 300;
+            if (e.st->rpm > lim)
+              joy.trip("M" + std::to_string(sel + 1) + " rpm " + std::to_string(e.st->rpm) + " > " +
+                       std::to_string(static_cast<int>(lim)));
+            const bool pct_bad = std::abs(e.st->power_rating_pct - expected_power_pct(c)) > 2;
+            if (pct_bad && run > 0.3) {
+              if (pct_bad_since < 0) pct_bad_since = t;
+              if (t - pct_bad_since > kPctBadS)
+                joy.trip("M" + std::to_string(sel + 1) + " báo ga " + std::to_string(e.st->power_rating_pct) +
+                         "% (dự kiến " + std::to_string(expected_power_pct(c)) + "%): ESC hiểu sai lệnh?");
+            } else {
+              pct_bad_since = -1;
+            }
+          }
+        } else {
+          pct_bad_since = -1;
+        }
+      }
+    }
+
+    const auto rx = can.recv(std::max(0.0, next_send - now_s()));
+    if (rx && !rx->error) {
+      const auto tr = re.push(rx->frame);
+      if (tr && tr->kind == Kind::Message && tr->dtid == kEscStatus.dtid && tr->src != 0) {
+        if (const auto e = decode_esc_status(tr->payload); e && e->esc_index < 4) {
+          esc[e->esc_index].st = e;
+          esc[e->esc_index].t = now_s();
+        }
+      }
+    }
+
+    if (now_s() >= next_print || out.status != last_status) {
+      next_print = now_s() + 0.5;
+      last_status = out.status;
+      std::printf("[%5.1f s] %-46s", now_s() - t0, out.status.c_str());
+      if (out.selected >= 0) {
+        const int s = out.selected;
+        std::printf(" | M%d cmd %4d", s + 1, out.cmd[s]);
+        if (esc[s].st && now_s() - esc[s].t < 1.0)
+          std::printf(" rpm %5d ga %3u%% %3.0fV lỗi %u", esc[s].st->rpm, esc[s].st->power_rating_pct,
+                      esc[s].st->voltage, esc[s].st->error_count);
+        else
+          std::printf(" (không có esc.Status)");
+      }
+      std::printf("\n");
+      std::fflush(stdout);
+    }
+  }
+
+  std::printf("Thoát: gửi cmd 0 + DISARMED %.1f s...\n", kShutdown);
+  const double ts = now_s();
+  while (now_s() - ts < kShutdown) {
+    can.send(stop_command_frame(static_cast<uint8_t>(a.local_node), tid));
+    tid = static_cast<uint8_t>((tid + 1) & 0x1F);
+    can.send(arming_status_frame(kArmingDisarmed, static_cast<uint8_t>(a.local_node), arm_tid));
+    arm_tid = static_cast<uint8_t>((arm_tid + 1) & 0x1F);
+    const double next = now_s() + kPeriod;
+    for (double left; (left = next - now_s()) > 0;) can.recv(left);  // giữ đúng 50 Hz
+  }
+  std::printf("Đã dừng.\n");
+  return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -649,6 +795,7 @@ int main(int argc, char** argv) {
     if (a.cmd == "info") return cmd_info(can, a);
     if (a.cmd == "idle") return cmd_idle(can, a);
     if (a.cmd == "spin") return cmd_spin(can, a);
+    if (a.cmd == "joy") return cmd_joy(can, a);
     return cmd_setid(can, a);
   } catch (const std::exception& e) {
     std::fprintf(stderr, "esc_tool: %s\n", e.what());
