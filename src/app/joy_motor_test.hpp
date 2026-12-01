@@ -22,6 +22,7 @@ namespace drone {
 constexpr double kJoyMaxRpmLimit = 5000;  // [chon] không cờ nào vượt qua
 constexpr double kJoyAutoDisarmS = 10.0;  // [chon] người dùng 2026-12-01 (mặc định, đổi được)
 constexpr double kJoyDisarmStick = -0.9;  // [chon] cần trái ≤ 90 % hành trình dưới = "đáy"
+constexpr double kJoyThrottleDeadband = 0.1;  // [chon] nửa trên: phải đẩy quá 10 % mới có ga (chống nhiễu quanh tâm)
 // Mũi tên (D-pad) của tay cầm DragonRise 0079:181c: [do_thuc_te] ghi trên Pi 2026-12-01.
 constexpr int kJoyAxisDpadV = 7;  // ↑ = −32767, ↓ = +32767
 constexpr int kJoyAxisDpadH = 6;  // ← = −32767, → = +32767

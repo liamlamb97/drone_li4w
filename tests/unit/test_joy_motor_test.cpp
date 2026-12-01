@@ -99,7 +99,7 @@ TEST_F(Joy, AfterArmStickUpSpinsOnlySelected) {
   EXPECT_EQ(o.selected, 2);
   EXPECT_EQ(nonzero(o), 1);
   EXPECT_EQ(o.cmd[2], dronecan::rpm_to_raw_cmd(3000));
-  stick(0.5);
+  stick(0.55);  // (0.55 − 0.1)/0.9 = 0.5 → 1000 + 0.5·2000
   EXPECT_EQ(run(0.02).cmd[2], dronecan::rpm_to_raw_cmd(2000));
 }
 
@@ -219,4 +219,22 @@ TEST_F(Joy, MaxRpmIsHardCapped) {
   raw.buttons = 0;
   stick(1);
   EXPECT_EQ(wild.update(raw, 1.3).cmd[0], dronecan::rpm_to_raw_cmd(kJoyMaxRpmLimit));
+}
+
+TEST_F(Joy, ArmsWithStickCenteredAndIgnoresNoiseAroundCenter) {
+  select(0);
+  stick(0.0);  // cần trái tự về giữa (đọc trên Pi: axis 1 = 0 lúc để yên)
+  combo(1.1);
+  ASSERT_TRUE(last.armed) << last.status;
+  stick(0.05);  // nhiễu / chạm nhẹ: trong vùng chết, không quay
+  EXPECT_EQ(nonzero(run(0.1)), 0);
+  stick(0.2);
+  EXPECT_EQ(nonzero(run(0.02)), 1);
+}
+
+TEST_F(Joy, ArmRefusedReasonIsShown) {
+  stick(0.0);
+  combo(1.1);  // chưa chọn motor
+  EXPECT_FALSE(last.armed);
+  EXPECT_NE(last.status.find("chưa chọn motor"), std::string::npos) << last.status;
 }

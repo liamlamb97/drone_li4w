@@ -28,7 +28,7 @@ JoyMotorOut JoyMotorTest::update(const RawPilot& raw, double t) {
   const bool kill = c && raw.button(p_.button_kill);
   // Cần trái dọc: lên = âm. s ∈ [-1, 1], nửa trên → ga 0..1.
   const double s = c ? -raw.axes[static_cast<std::size_t>(p_.axis_climb)] / 32767.0 : -1.0;
-  const double throttle = std::clamp(s, 0.0, 1.0);
+  const double throttle = std::clamp((s - kJoyThrottleDeadband) / (1.0 - kJoyThrottleDeadband), 0.0, 1.0);
 
   // Cử chỉ L2 + R2: bắn đúng 1 lần mỗi lần giữ đủ lâu.
   bool gesture = false;
