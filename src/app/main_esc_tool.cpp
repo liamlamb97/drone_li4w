@@ -6,6 +6,7 @@
 //                                                    ghi node ID và esc_index vào flash của ESC
 //   esc_tool spin  --esc-index K --cmd C [--seconds 4]
 //                                                    quay thử MỘT motor (cmd ≤ 1000, ≤ 5 s) để xem chiều quay
+//                  [--test-no-arming-status]          chỉ để test: không gửi ArmingStatus
 //   esc_tool idle  [--seconds 600]                   gửi RawCommand 4 × 0 ở 50 Hz: ESC thấy có tín hiệu
 //                                                    (hết báo mất tín hiệu) nhưng motor dừng
 // Chung: --iface can0, --local-node 126 (node ID của Pi).
@@ -49,6 +50,7 @@ struct Args {
   int esc_index = -1;
   int spin_cmd = -1;  // spin bắt buộc ghi --cmd
   bool yes = false;
+  bool no_arming = false;  // chỉ để test: spin không gửi ArmingStatus (ESC đúng phải KHÔNG quay)
 };
 
 [[noreturn]] void usage(const std::string& msg) {
@@ -93,6 +95,7 @@ Args parse(int argc, char** argv) {
     else if (k == "--node-id") a.new_node = to_int(val(), k);
     else if (k == "--esc-index") a.esc_index = to_int(val(), k);
     else if (k == "--yes") a.yes = true;
+    else if (k == "--test-no-arming-status") a.no_arming = true;
     else if (k == "--cmd") a.spin_cmd = to_int(val(), k);
     else usage("không hiểu tham số: " + k);
   }
@@ -511,8 +514,10 @@ int cmd_spin(SocketCan& can, const Args& a) {
               "Lúc khởi động firmware tự đẩy motor lên ~4100 rpm, dòng tới 13 A trong ~1.8 s rồi mới về tốc độ đặt.\n"
               "Kiểm lại: ĐÃ THÁO CÁNH, khung được giữ chắc, tay tránh xa motor.\n"
               "Firmware không có bảo vệ quá dòng phần cứng: nên dùng nguồn DC có giới hạn dòng.\n"
+              "%s"
               "Gõ 'quay' rồi Enter để chạy: ",
-              a.esc_index + 1, node, a.esc_index, a.spin_cmd, expect, a.seconds);
+              a.esc_index + 1, node, a.esc_index, a.spin_cmd, expect, a.seconds,
+              a.no_arming ? "TEST: KHÔNG gửi ArmingStatus. ESC đúng thiết kế phải KHÔNG quay.\n" : "");
   std::string line;
   std::getline(std::cin, line);
   if (line != "quay") {
@@ -565,7 +570,7 @@ int cmd_spin(SocketCan& can, const Args& a) {
       if (next_send < t) next_send = t + kPeriod;
     }
     // ArmingStatus 10 Hz: FULLY_ARMED chỉ trong pha quay, còn lại DISARMED (thêm một lớp dừng cho firmware cũ).
-    if (now_s() >= next_arm) {
+    if (!a.no_arming && now_s() >= next_arm) {
       const uint8_t arm = phase == Phase::Run ? kArmingFullyArmed : kArmingDisarmed;
       can.send(arming_status_frame(arm, static_cast<uint8_t>(a.local_node), arm_tid));
       arm_tid = static_cast<uint8_t>((arm_tid + 1) & 0x1F);
