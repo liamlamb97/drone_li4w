@@ -156,6 +156,9 @@ void print_errors(const BusReport& r) {
   if (r.error_classes & CAN_ERR_ACK) std::printf(" ACK");
   if (r.error_classes & CAN_ERR_PROT) std::printf(" PROT");
   if (r.error_classes & CAN_ERR_CRTL) std::printf(" CRTL");
+  if (r.error_classes & CAN_ERR_CRTL)
+    std::printf("  Lỗi bộ điều khiển (thường là tràn bộ đệm nhận MCP2515): khung đến dồn dập nhanh hơn\n"
+                "  Pi đọc qua SPI, nên bị mất khung.\n");
   if (r.error_classes & CAN_ERR_BUSOFF) std::printf(" BUS-OFF");
   if (r.error_classes & CAN_ERR_BUSERROR) std::printf(" BUSERROR");
   std::printf("\n");
@@ -164,6 +167,9 @@ void print_errors(const BusReport& r) {
                 "  sai CANH/CANL, hoặc thiếu / thừa điện trở 120 Ω.\n");
   if (r.error_classes & CAN_ERR_ACK)
     std::printf("  Không ai ACK: ESC chưa cấp nguồn, chưa nối dây, hoặc sai bitrate.\n");
+  if (r.error_classes & CAN_ERR_CRTL)
+    std::printf("  Lỗi bộ điều khiển (thường là tràn bộ đệm nhận MCP2515): khung đến dồn dập nhanh hơn\n"
+                "  Pi đọc qua SPI, nên bị mất khung.\n");
   if (r.error_classes & CAN_ERR_BUSOFF)
     std::printf("  BUS-OFF: can0 đã tự ngắt. Cần sudo ip link set can0 down/up (người dùng tự chạy).\n");
 }
@@ -172,8 +178,8 @@ void print_report(const BusReport& r, double seconds) {
   if (r.nodes.empty()) {
     std::printf("Không thấy node nào trong %.1f s.\n", seconds);
   } else {
-    std::printf("%-5s %-10s %-15s %-7s %-9s %-8s %-8s %-8s %-6s %-5s\n", "node", "health", "mode", "uptime",
-                "esc_index", "V", "°C", "rpm", "ga%", "Hz");
+    std::printf("%-5s %-10s %-15s %-7s %-9s %-4s %-8s %-8s %-8s %-6s %-5s\n", "node", "health", "mode", "uptime",
+                "esc_index", "lỗi", "V", "°C", "rpm", "ga%", "Hz");
     for (const auto& [id, n] : r.nodes) {
       std::printf("%-5d ", id);
       if (n.status)
@@ -181,7 +187,8 @@ void print_report(const BusReport& r, double seconds) {
       else
         std::printf("%-10s %-15s %-7s ", "-", "-", "-");
       if (n.esc)
-        std::printf("%-9d %-8.1f %-8.1f %-8d %-6d %-5.0f\n", n.esc->esc_index, n.esc->voltage,
+        // error_count của firmware hiện tại là mã lỗi LED 0..7, không phải số đếm.
+        std::printf("%-9d %-4u %-8.1f %-8.1f %-8d %-6d %-5.0f\n", n.esc->esc_index, n.esc->error_count, n.esc->voltage,
                     n.esc->temperature - 273.15f, n.esc->rpm, n.esc->power_rating_pct, n.esc_count / seconds);
       else
         std::printf("%-9s\n", "-");
@@ -190,7 +197,8 @@ void print_report(const BusReport& r, double seconds) {
   std::set<int> idx;
   for (const auto& [id, n] : r.nodes) {
     if (id == kFirmwareFallbackNode)
-      std::printf("! node %d: ESC chưa có node ID trong flash (xin động thất bại, dùng 65 tạm). Chạy setid.\n", id);
+      std::printf("! node %d: cũng là ID tạm firmware dùng khi xin node ID động thất bại. Không phân biệt được\n"
+                  "  ESC đã lưu 65 hay chưa có ID; nên đặt ID khác bằng setid.\n", id);
     if (n.esc && !idx.insert(n.esc->esc_index).second)
       std::printf("! esc_index %d bị trùng: nhiều ESC sẽ nhận cùng một lệnh ga.\n", n.esc->esc_index);
   }
