@@ -7,7 +7,7 @@
 //   esc_tool spin  --esc-index K --cmd C [--seconds 4]
 //                                                    quay thử MỘT motor (cmd ≤ 1000, ≤ 5 s) để xem chiều quay
 //                  [--test-no-arming-status]          chỉ để test: không gửi ArmingStatus
-//   esc_tool joy   [--js /dev/input/js0] [--max-rpm 3000] [--seconds 600] [--dry-run]
+//   esc_tool joy   [--js /dev/input/js0] [--max-rpm 3000] [--seconds 600] [--dry-run] [--log-dir logs]
 //                                                    thử từng motor bằng tay cầm: mũi tên ↑↓←→ chọn M1..M4, giữ L2+R2 1 s
 //                                                    = ARM, cần trái nửa trên = ga, kéo xuống đáy = DISARM, L1 = KILL
 //   esc_tool idle  [--seconds 600]                   gửi RawCommand 4 × 0 ở 50 Hz: ESC thấy có tín hiệu
@@ -27,11 +27,15 @@
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <linux/can/error.h>
 #include <map>
 #include <set>
 #include <string>
+#include <vector>
 
 #include "app/joy_motor_test.hpp"
 #include "core/params.hpp"
@@ -61,7 +65,8 @@ struct Args {
   int spin_cmd = -1;  // spin bắt buộc ghi --cmd
   bool yes = false;
   bool no_arming = false;
-  bool dry_run = false;    // joy: chỉ đọc tay cầm, không mở CAN, không gửi gì  // chỉ để test: spin không gửi ArmingStatus (ESC đúng phải KHÔNG quay)
+  bool dry_run = false;
+  std::string log_dir = "logs";  // joy: mỗi lần chạy một file CSV    // joy: chỉ đọc tay cầm, không mở CAN, không gửi gì  // chỉ để test: spin không gửi ArmingStatus (ESC đúng phải KHÔNG quay)
 };
 
 [[noreturn]] void usage(const std::string& msg) {
@@ -70,7 +75,7 @@ struct Args {
             << "  esc_tool info  [--node N]\n"
             << "  esc_tool setid --node-id M --esc-index K [--node N] [--yes]\n"
             << "  esc_tool spin  --esc-index K --cmd C [--seconds 4]\n"
-            << "  esc_tool joy   [--js /dev/input/js0] [--max-rpm 3000] [--seconds 600] [--dry-run]\n"
+            << "  esc_tool joy   [--js /dev/input/js0] [--max-rpm 3000] [--seconds 600] [--dry-run] [--log-dir logs]\n"
             << "  esc_tool idle  [--seconds 600]\n"
             << "  chung: --iface can0 --local-node 126\n";
   std::exit(2);
@@ -112,6 +117,7 @@ Args parse(int argc, char** argv) {
     else if (k == "--cmd") a.spin_cmd = to_int(val(), k);
     else if (k == "--js") a.js = val();
     else if (k == "--dry-run") a.dry_run = true;
+    else if (k == "--log-dir") a.log_dir = val();
     else if (k == "--max-rpm") a.max_rpm = std::stod(val());
     else usage("không hiểu tham số: " + k);
   }
@@ -688,6 +694,34 @@ int cmd_joy(SocketCan* can, const Args& a) {
   JoyMotorOut out;
   std::string last_status;
 
+  // Log CSV: một dòng mỗi chu kỳ 20 ms. Cột event = trạng thái mới khi trạng thái đổi.
+  std::string log_path;
+  std::ofstream log;
+  {
+    std::error_code ec;
+    std::filesystem::create_directories(a.log_dir, ec);
+    char stamp[32];
+    const std::time_t now = std::time(nullptr);
+    std::strftime(stamp, sizeof stamp, "%Y%m%d_%H%M%S", std::localtime(&now));
+    log_path = a.log_dir + "/joy_" + stamp + (can ? "" : "_dryrun") + ".csv";
+    log.open(log_path);
+    if (!log) std::printf("! Không mở được log %s, chạy tiếp không ghi log\n", log_path.c_str());
+    else {
+      log << "# esc_tool joy " << stamp << " iface=" << a.iface << " max_rpm=" << max_rpm
+          << (can ? "" : " DRY_RUN") << "\n"
+          << "t,event,selected,armed,cmd1,cmd2,cmd3,cmd4,rpm_set";
+      for (int i = 1; i <= 4; ++i)
+        log << ",rpm" << i << ",pct" << i << ",v" << i << ",err" << i << ",age_ms" << i;
+      log << "\n";
+      std::printf("Ghi log: %s\n", log_path.c_str());
+    }
+  }
+  struct MotorSummary { int max_rpm = 0; double spin_s = 0; int arms = 0; };
+  std::array<MotorSummary, 4> summary{};
+  std::vector<std::string> events;
+  bool prev_armed_log = false;
+  std::string prev_status_log;
+
   while (!g_stop && now_s() - t0 < seconds) {
     const double t = now_s();
     if (t >= next_send) {
@@ -743,6 +777,43 @@ int cmd_joy(SocketCan* can, const Args& a) {
           pct_bad_since = -1;
         }
       }
+
+      // Log + tổng kết.
+      const double tl = t - t0;
+      const bool changed = out.status != prev_status_log;
+      if (out.selected >= 0) {
+        MotorSummary& m = summary[static_cast<std::size_t>(out.selected)];
+        if (out.armed && !prev_armed_log) ++m.arms;
+        if (out.cmd[out.selected] != 0) m.spin_s += kPeriod;
+      }
+      for (int i = 0; i < 4; ++i)
+        if (esc[i].st && t - esc[i].t < 1.0) summary[i].max_rpm = std::max(summary[i].max_rpm, esc[i].st->rpm);
+      if (changed) {
+        char line[64];
+        std::snprintf(line, sizeof line, "%7.2f s  ", tl);
+        if (out.status.find('[') != std::string::npos || out.status.rfind("DỪNG", 0) == 0 ||
+            out.armed != prev_armed_log)
+          events.push_back(line + out.status);
+      }
+      prev_armed_log = out.armed;
+      if (log) {
+        std::string ev = changed ? out.status : "";
+        for (char& ch : ev)
+          if (ch == '"' || ch == ',') ch = ';';
+        log << tl << ",\"" << ev << "\"," << out.selected + 1 << ',' << out.armed;
+        for (int i = 0; i < 4; ++i) log << ',' << out.cmd[i];
+        log << ',' << out.rpm;
+        for (int i = 0; i < 4; ++i) {
+          if (esc[i].st)
+            log << ',' << esc[i].st->rpm << ',' << unsigned(esc[i].st->power_rating_pct) << ','
+                << esc[i].st->voltage << ',' << esc[i].st->error_count << ','
+                << static_cast<int>((t - esc[i].t) * 1000);
+          else
+            log << ",,,,,";
+        }
+        log << '\n';
+      }
+      prev_status_log = out.status;
     }
 
     std::optional<SocketCan::Rx> rx;
@@ -780,6 +851,27 @@ int cmd_joy(SocketCan* can, const Args& a) {
     }
   }
 
+  // Tổng kết lần chạy (in ra và ghi cuối log).
+  std::string sum = "Tổng kết:\n";
+  for (int i = 0; i < 4; ++i) {
+    char line[128];
+    std::snprintf(line, sizeof line, "  M%d: ARM %d lần, quay %.1f s, rpm cao nhất %d\n", i + 1, summary[i].arms,
+                  summary[i].spin_s, summary[i].max_rpm);
+    sum += line;
+  }
+  sum += "Sự kiện:\n";
+  for (const auto& e : events) sum += "  " + e + "\n";
+  std::printf("%s", sum.c_str());
+  if (log) {
+    std::string commented;
+    for (std::size_t pos = 0, nl; pos < sum.size(); pos = nl + 1) {
+      nl = sum.find('\n', pos);
+      commented += "# " + sum.substr(pos, nl - pos) + "\n";
+    }
+    log << commented;
+    log.close();
+    std::printf("Log: %s\n", log_path.c_str());
+  }
   if (!can) {
     std::printf("Đã dừng (dry run, không gửi gì).\n");
     return 0;
