@@ -238,3 +238,31 @@ TEST_F(Joy, ArmRefusedReasonIsShown) {
   EXPECT_FALSE(last.armed);
   EXPECT_NE(last.status.find("chưa chọn motor"), std::string::npos) << last.status;
 }
+
+TEST_F(Joy, R1SelectsAllFourWithOneThrottle) {
+  stick(0);
+  press(kJoyButtonAll, true);
+  run(0.02);
+  press(kJoyButtonAll, false);
+  run(0.02);
+  EXPECT_EQ(last.selected, kJoyAll);
+  combo(1.1);
+  ASSERT_TRUE(last.armed) << last.status;
+  EXPECT_EQ(nonzero(last), 0);  // cần ở giữa: chưa quay
+  stick(1.0);
+  const auto o = run(0.02);
+  EXPECT_EQ(nonzero(o), 4);
+  for (auto c : o.cmd) EXPECT_EQ(c, dronecan::rpm_to_raw_cmd(3000));
+  stick(-1.0);
+  EXPECT_FALSE(run(0.02).armed);  // kéo xuống đáy: DISARM cả 4
+  EXPECT_EQ(nonzero(last), 0);
+}
+
+TEST_F(Joy, CannotSwitchToAllWhileArmed) {
+  arm(1);
+  press(kJoyButtonAll, true);
+  stick(1.0);
+  const auto o = run(0.02);
+  EXPECT_EQ(o.selected, 1);
+  EXPECT_EQ(nonzero(o), 1);
+}

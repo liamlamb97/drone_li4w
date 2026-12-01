@@ -677,7 +677,7 @@ int cmd_joy(SocketCan* can, const Args& a) {
   const double seconds = a.seconds_set ? a.seconds : 600.0;
   if (!can) std::printf("=== DRY RUN: không mở CAN, không gửi lệnh nào tới ESC ===\n");
   std::printf("esc_tool joy trên %s, tay cầm %s, trần %.0f rpm, tối đa %.0f s. ĐÃ THÁO CÁNH?\n"
-              "  Mũi tên ↑M1 ↓M2 ←M3 →M4 · giữ L2+R2 1 s (cần trái ở giữa hoặc dưới) = ARM · cần trái nửa trên = ga\n"
+              "  Mũi tên ↑M1 ↓M2 ←M3 →M4, R1 = cả 4 · giữ L2+R2 1 s (cần trái ở giữa hoặc dưới) = ARM · cần trái nửa trên = ga\n"
               "  Kéo cần trái xuống đáy (sau khi đã tăng ga) hoặc giữ L2+R2 1 s = DISARM · L1 = KILL\n"
               "  Ga 0 quá 10 s = tự DISARM · Ctrl+C = thoát (gửi 0 + DISARMED %.1f s).\n",
               a.iface.c_str(), a.js.c_str(), max_rpm, seconds, kShutdown);
@@ -687,7 +687,7 @@ int cmd_joy(SocketCan* can, const Args& a) {
   std::array<Esc, 4> esc{};
   std::array<double, 4> last_nonzero{-1e9, -1e9, -1e9, -1e9};
   std::array<double, 4> spin_start{-1, -1, -1, -1};
-  double pct_bad_since = -1;
+  std::array<double, 4> pct_bad_since{-1, -1, -1, -1};
   // Giới hạn quá tốc theo lệnh LỚN NHẤT trong 1 s gần nhất: hạ ga nhanh thì motor cần ~0.1–0.3 s để chậm lại
   // (log joy_20261201_143938: 3000 → 1671 rpm đặt, motor còn 2748 → từng dừng nhầm).
   constexpr double kOverspeedWindowS = 1.0;
@@ -755,46 +755,47 @@ int cmd_joy(SocketCan* can, const Args& a) {
       if (next_send < t) next_send = t + kPeriod;
 
       // Giám sát: chỉ khi đang cho quay và có CAN (dry run không có esc.Status để giám sát).
-      const int sel = out.selected;
-      if (can && out.armed && sel >= 0) {
-        for (int i = 0; i < 4; ++i)
-          if (i != sel && esc[i].st && esc[i].st->rpm > 0 && t - last_nonzero[i] > kOtherQuietS)
-            joy.trip("M" + std::to_string(i + 1) + " quay dù không được chọn");
-        const int c = out.cmd[sel];
-        if (c > 0) {
-          const Esc& e = esc[sel];
-          if (e.t < 0 || t - e.t > kStatusTimeout) {
-            if (t - spin_start[sel] > kStatusTimeout) joy.trip("mất esc.Status của M" + std::to_string(sel + 1));
-          } else {
-            const double run = t - spin_start[sel];
-            double ref = 0;
-            for (const auto& [ts, r] : recent_set[sel]) ref = std::max(ref, r);
-            const double lim = run < kRevupS ? 1.25 * kRevupRpm : 1.5 * ref + 300;
-            if (e.st->rpm > lim)
-              joy.trip("M" + std::to_string(sel + 1) + " rpm " + std::to_string(e.st->rpm) + " > " +
-                       std::to_string(static_cast<int>(lim)));
-            const bool pct_bad = std::abs(e.st->power_rating_pct - expected_power_pct(c)) > 2;
-            if (pct_bad && run > 0.3) {
-              if (pct_bad_since < 0) pct_bad_since = t;
-              if (t - pct_bad_since > kPctBadS)
-                joy.trip("M" + std::to_string(sel + 1) + " báo ga " + std::to_string(e.st->power_rating_pct) +
-                         "% (dự kiến " + std::to_string(expected_power_pct(c)) + "%): ESC hiểu sai lệnh?");
-            } else {
-              pct_bad_since = -1;
-            }
+      // Giám sát từng motor đang được lệnh quay (1 motor, hoặc cả 4 khi chọn R1).
+      if (can && out.armed && out.selected >= 0) {
+        for (int i = 0; i < 4; ++i) {
+          const std::string name = "M" + std::to_string(i + 1);
+          const int c = out.cmd[i];
+          if (c == 0) {
+            pct_bad_since[i] = -1;
+            if (esc[i].st && esc[i].st->rpm > 0 && t - last_nonzero[i] > kOtherQuietS)
+              joy.trip(name + " quay dù không được chọn");
+            continue;
           }
-        } else {
-          pct_bad_since = -1;
+          const Esc& e = esc[i];
+          if (e.t < 0 || t - e.t > kStatusTimeout) {
+            if (t - spin_start[i] > kStatusTimeout) joy.trip("mất esc.Status của " + name);
+            continue;
+          }
+          const double run = t - spin_start[i];
+          double ref = 0;
+          for (const auto& [ts, r] : recent_set[i]) ref = std::max(ref, r);
+          const double lim = run < kRevupS ? 1.25 * kRevupRpm : 1.5 * ref + 300;
+          if (e.st->rpm > lim)
+            joy.trip(name + " rpm " + std::to_string(e.st->rpm) + " > " + std::to_string(static_cast<int>(lim)));
+          const bool pct_bad = std::abs(e.st->power_rating_pct - expected_power_pct(c)) > 2;
+          if (pct_bad && run > 0.3) {
+            if (pct_bad_since[i] < 0) pct_bad_since[i] = t;
+            if (t - pct_bad_since[i] > kPctBadS)
+              joy.trip(name + " báo ga " + std::to_string(e.st->power_rating_pct) + "% (dự kiến " +
+                       std::to_string(expected_power_pct(c)) + "%): ESC hiểu sai lệnh?");
+          } else {
+            pct_bad_since[i] = -1;
+          }
         }
       }
 
       // Log + tổng kết.
       const double tl = t - t0;
       const bool changed = out.status != prev_status_log;
-      if (out.selected >= 0) {
-        MotorSummary& m = summary[static_cast<std::size_t>(out.selected)];
-        if (out.armed && !prev_armed_log) ++m.arms;
-        if (out.cmd[out.selected] != 0) m.spin_s += kPeriod;
+      for (int i = 0; i < 4; ++i) {
+        const bool chosen = out.selected == i || out.selected == kJoyAll;
+        if (chosen && out.armed && !prev_armed_log) ++summary[i].arms;
+        if (out.cmd[i] != 0) summary[i].spin_s += kPeriod;
       }
       for (int i = 0; i < 4; ++i)
         if (esc[i].st && t - esc[i].t < 1.0) summary[i].max_rpm = std::max(summary[i].max_rpm, esc[i].st->rpm);
@@ -847,7 +848,16 @@ int cmd_joy(SocketCan* can, const Args& a) {
       next_print = now_s() + 0.5;
       last_status = out.status;
       std::printf("[%5.1f s] %-46s", now_s() - t0, out.status.c_str());
-      if (out.selected >= 0) {
+      if (out.selected == kJoyAll) {
+        std::printf(" | CẢ 4 cmd %4d |", out.cmd[0]);
+        for (int i = 0; i < 4; ++i) {
+          if (esc[i].st && now_s() - esc[i].t < 1.0)
+            std::printf(" M%d %5d rpm %2u%%%s", i + 1, esc[i].st->rpm, esc[i].st->power_rating_pct,
+                        esc[i].st->error_count ? " LỖI" : "");
+          else
+            std::printf(" M%d --", i + 1);
+        }
+      } else if (out.selected >= 0) {
         const int s = out.selected;
         std::printf(" | M%d cmd %4d", s + 1, out.cmd[s]);
         if (esc[s].st && now_s() - esc[s].t < 1.0)

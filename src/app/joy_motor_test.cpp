@@ -58,9 +58,10 @@ JoyMotorOut JoyMotorTest::update(const RawPilot& raw, double t) {
       else if (v > 16000) selected_ = 1;   // ↓ M2
       else if (h < -16000) selected_ = 2;  // ← M3
       else if (h > 16000) selected_ = 3;   // → M4
+      if (raw.button(kJoyButtonAll)) selected_ = kJoyAll;  // R1: cả 4
     }
     if (gesture && !killed_) {
-      if (selected_ < 0) why_ = "chưa chọn motor (mũi tên)";
+      if (selected_ < 0) why_ = "chưa chọn motor (mũi tên / R1)";
       else if (throttle > 0) why_ = "cần trái phải ở nửa dưới khi ARM";
       else {
         armed_ = true;
@@ -83,13 +84,15 @@ JoyMotorOut JoyMotorTest::update(const RawPilot& raw, double t) {
   } else if (killed_) {
     out.status = "DỪNG (" + why_ + "): thả hết nút để mở khóa";
   } else if (!armed_) {
-    std::string base = selected_ < 0 ? "Bấm mũi tên chọn motor: ↑M1 ↓M2 ←M3 →M4" : "DISARMED: giữ L2 + R2 1 s (cần trái ở giữa hoặc dưới) để ARM";
+    std::string base = selected_ < 0 ? "Chọn motor: ↑M1 ↓M2 ←M3 →M4, R1 = cả 4" : "DISARMED: giữ L2 + R2 1 s (cần trái ở giữa hoặc dưới) để ARM";
     out.status = why_.empty() ? base : base + " [" + why_ + "]";
   } else {
     out.armed = true;
     if (throttle > 0) {
       out.rpm = 1000.0 + throttle * (max_rpm_ - 1000.0);
-      out.cmd[static_cast<std::size_t>(selected_)] = static_cast<int16_t>(dronecan::rpm_to_raw_cmd(out.rpm));
+      const auto raw_cmd = static_cast<int16_t>(dronecan::rpm_to_raw_cmd(out.rpm));
+      if (selected_ == kJoyAll) out.cmd.fill(raw_cmd);
+      else out.cmd[static_cast<std::size_t>(selected_)] = raw_cmd;
       out.status = "ARMED, QUAY";
     } else {
       out.status = throttled_ ? "ARMED: ga 0 (kéo cần xuống đáy để DISARM)" : "ARMED: đẩy cần trái lên để tăng ga";

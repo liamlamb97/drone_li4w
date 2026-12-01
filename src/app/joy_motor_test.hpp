@@ -2,13 +2,14 @@
 // Thử motor bằng tay cầm trên bàn (esc_tool joy), kiểu "Motor Test" của ArduPilot. Thuần: không I/O.
 //
 //   mũi tên ↑ ↓ ← →          chọn M1 M2 M3 M4 (chỉ khi đang DISARMED)
+//   R1                       chọn CẢ 4 motor (cùng một ga) (chỉ khi đang DISARMED)
 //   giữ L2 + R2 ≥ 1 s        ARM (cần trái phải ở nửa dưới, đã chọn motor) / giữ lại ≥ 1 s: DISARM
 //   cần trái nửa trên        ga 1000 → max_rpm (nửa dưới = 0)
 //   kéo cần trái xuống đáy   DISARM (chỉ sau khi đã đẩy ga lên ít nhất một lần kể từ lúc ARM)
 //   L1                       KILL: disarm, khóa tới khi thả L1 và thả L2 + R2
 //   mất tay cầm              disarm
 //   ga 0 liên tục 10 s       tự disarm
-// Chỉ motor đang chọn khác 0. Trần max_rpm kẹp cứng ≤ kJoyMaxRpmLimit.
+// Chỉ motor đang chọn (hoặc cả 4 khi chọn R1) khác 0. Trần max_rpm kẹp cứng ≤ kJoyMaxRpmLimit.
 
 #include <array>
 #include <cstdint>
@@ -26,11 +27,13 @@ constexpr double kJoyThrottleDeadband = 0.1;  // [chon] nửa trên: phải đ�
 // Mũi tên (D-pad) của tay cầm DragonRise 0079:181c: [do_thuc_te] ghi trên Pi 2026-12-01.
 constexpr int kJoyAxisDpadV = 7;  // ↑ = −32767, ↓ = +32767
 constexpr int kJoyAxisDpadH = 6;  // ← = −32767, → = +32767
+constexpr int kJoyButtonAll = 7;  // R1 [chua_biet: suy từ L1 = 6, L2 = 8, R2 = 9; ghi lại trên Pi]
+constexpr int kJoyAll = 4;        // giá trị `selected` khi chọn cả 4 motor
 
 struct JoyMotorOut {
   std::array<int16_t, 4> cmd{0, 0, 0, 0};  // RawCommand theo esc_index
   bool armed = false;                      // ArmingStatus FULLY_ARMED
-  int selected = -1;                       // 0..3, -1 = chưa chọn
+  int selected = -1;                       // 0..3 = M1..M4, kJoyAll = cả 4, -1 = chưa chọn
   double rpm = 0;                          // vòng/phút đặt cho motor đang chọn
   std::string status;                      // dòng trạng thái cho người dùng
 };
