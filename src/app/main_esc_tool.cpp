@@ -7,7 +7,7 @@
 //   esc_tool spin  --esc-index K --cmd C [--seconds 4]
 //                                                    quay thử MỘT motor (cmd ≤ 1000, ≤ 5 s) để xem chiều quay
 //                  [--test-no-arming-status]          chỉ để test: không gửi ArmingStatus
-//   esc_tool joy   [--js /dev/input/js0] [--max-rpm 3000] [--seconds 600]
+//   esc_tool joy   [--js /dev/input/js0] [--max-rpm 3000] [--seconds 600] [--dry-run]
 //                                                    thử từng motor bằng tay cầm: mũi tên ↑↓←→ chọn M1..M4, giữ L2+R2 1 s
 //                                                    = ARM, cần trái nửa trên = ga, kéo xuống đáy = DISARM, L1 = KILL
 //   esc_tool idle  [--seconds 600]                   gửi RawCommand 4 × 0 ở 50 Hz: ESC thấy có tín hiệu
@@ -19,6 +19,8 @@
 // mất lệnh vẫn giữ ga cũ thêm ~2 s. setid và spin chỉ chạy khi trên bus có đúng một ESC.
 // Firmware ESC hiện tại (đồng nghiệp, 2026-11-27): param lưu flash tự động sau khi ghi,
 // node ID mới có hiệu lực sau khi tắt/bật nguồn, không có RestartNode/ExecuteOpcode.
+
+#include <unistd.h>
 
 #include <algorithm>
 #include <chrono>
@@ -58,7 +60,8 @@ struct Args {
   int esc_index = -1;
   int spin_cmd = -1;  // spin bắt buộc ghi --cmd
   bool yes = false;
-  bool no_arming = false;  // chỉ để test: spin không gửi ArmingStatus (ESC đúng phải KHÔNG quay)
+  bool no_arming = false;
+  bool dry_run = false;    // joy: chỉ đọc tay cầm, không mở CAN, không gửi gì  // chỉ để test: spin không gửi ArmingStatus (ESC đúng phải KHÔNG quay)
 };
 
 [[noreturn]] void usage(const std::string& msg) {
@@ -67,7 +70,7 @@ struct Args {
             << "  esc_tool info  [--node N]\n"
             << "  esc_tool setid --node-id M --esc-index K [--node N] [--yes]\n"
             << "  esc_tool spin  --esc-index K --cmd C [--seconds 4]\n"
-            << "  esc_tool joy   [--js /dev/input/js0] [--max-rpm 3000] [--seconds 600]\n"
+            << "  esc_tool joy   [--js /dev/input/js0] [--max-rpm 3000] [--seconds 600] [--dry-run]\n"
             << "  esc_tool idle  [--seconds 600]\n"
             << "  chung: --iface can0 --local-node 126\n";
   std::exit(2);
@@ -108,6 +111,7 @@ Args parse(int argc, char** argv) {
     else if (k == "--test-no-arming-status") a.no_arming = true;
     else if (k == "--cmd") a.spin_cmd = to_int(val(), k);
     else if (k == "--js") a.js = val();
+    else if (k == "--dry-run") a.dry_run = true;
     else if (k == "--max-rpm") a.max_rpm = std::stod(val());
     else usage("không hiểu tham số: " + k);
   }
@@ -650,7 +654,8 @@ int cmd_spin(SocketCan& can, const Args& a) {
 
 // Thử motor bằng tay cầm (JoyMotorTest). 50 Hz RawCommand, ArmingStatus 10 Hz và ngay khi đổi.
 // Tự dừng (trip) khi: motor khác quay, ga % ESC báo không khớp, rpm vượt giới hạn, mất esc.Status.
-int cmd_joy(SocketCan& can, const Args& a) {
+// can == nullptr: --dry-run, không gửi gì (chỉ kiểm tay cầm và luật ARM / ga / DISARM).
+int cmd_joy(SocketCan* can, const Args& a) {
   constexpr double kPeriod = 0.02, kShutdown = 0.5;
   constexpr double kRevupS = 2.5, kRevupRpm = 4106, kStatusTimeout = 0.4, kPctBadS = 0.5, kOtherQuietS = 3.0;
   std::signal(SIGINT, on_signal);
@@ -663,6 +668,7 @@ int cmd_joy(SocketCan& can, const Args& a) {
   Joystick js(a.js);
   JoyMotorTest joy(p, max_rpm);
   const double seconds = a.seconds_set ? a.seconds : 600.0;
+  if (!can) std::printf("=== DRY RUN: không mở CAN, không gửi lệnh nào tới ESC ===\n");
   std::printf("esc_tool joy trên %s, tay cầm %s, trần %.0f rpm, tối đa %.0f s. ĐÃ THÁO CÁNH?\n"
               "  Mũi tên ↑M1 ↓M2 ←M3 →M4 · giữ L2+R2 1 s (cần trái ở đáy) = ARM · cần trái nửa trên = ga\n"
               "  Kéo cần trái xuống đáy (sau khi đã tăng ga) hoặc giữ L2+R2 1 s = DISARM · L1 = KILL\n"
@@ -694,10 +700,10 @@ int cmd_joy(SocketCan& can, const Args& a) {
           spin_start[i] = -1;
         }
       }
-      can.send(raw_command_frame(out.cmd, static_cast<uint8_t>(a.local_node), tid));
+      if (can) can->send(raw_command_frame(out.cmd, static_cast<uint8_t>(a.local_node), tid));
       tid = static_cast<uint8_t>((tid + 1) & 0x1F);
       if (out.armed != last_armed || t >= next_arm) {
-        can.send(arming_status_frame(out.armed ? kArmingFullyArmed : kArmingDisarmed,
+        if (can) can->send(arming_status_frame(out.armed ? kArmingFullyArmed : kArmingDisarmed,
                                      static_cast<uint8_t>(a.local_node), arm_tid));
         arm_tid = static_cast<uint8_t>((arm_tid + 1) & 0x1F);
         next_arm = t + 0.1;
@@ -739,7 +745,13 @@ int cmd_joy(SocketCan& can, const Args& a) {
       }
     }
 
-    const auto rx = can.recv(std::max(0.0, next_send - now_s()));
+    std::optional<SocketCan::Rx> rx;
+    if (can) {
+      rx = can->recv(std::max(0.0, next_send - now_s()));
+    } else {
+      const double w = next_send - now_s();
+      if (w > 0) ::usleep(static_cast<useconds_t>(w * 1e6));
+    }
     if (rx && !rx->error) {
       const auto tr = re.push(rx->frame);
       if (tr && tr->kind == Kind::Message && tr->dtid == kEscStatus.dtid && tr->src != 0) {
@@ -768,15 +780,19 @@ int cmd_joy(SocketCan& can, const Args& a) {
     }
   }
 
+  if (!can) {
+    std::printf("Đã dừng (dry run, không gửi gì).\n");
+    return 0;
+  }
   std::printf("Thoát: gửi cmd 0 + DISARMED %.1f s...\n", kShutdown);
   const double ts = now_s();
   while (now_s() - ts < kShutdown) {
-    can.send(stop_command_frame(static_cast<uint8_t>(a.local_node), tid));
+    can->send(stop_command_frame(static_cast<uint8_t>(a.local_node), tid));
     tid = static_cast<uint8_t>((tid + 1) & 0x1F);
-    can.send(arming_status_frame(kArmingDisarmed, static_cast<uint8_t>(a.local_node), arm_tid));
+    can->send(arming_status_frame(kArmingDisarmed, static_cast<uint8_t>(a.local_node), arm_tid));
     arm_tid = static_cast<uint8_t>((arm_tid + 1) & 0x1F);
     const double next = now_s() + kPeriod;
-    for (double left; (left = next - now_s()) > 0;) can.recv(left);  // giữ đúng 50 Hz
+    for (double left; (left = next - now_s()) > 0;) can->recv(left);  // giữ đúng 50 Hz
   }
   std::printf("Đã dừng.\n");
   return 0;
@@ -787,6 +803,7 @@ int cmd_joy(SocketCan& can, const Args& a) {
 int main(int argc, char** argv) {
   const Args a = parse(argc, argv);
   try {
+    if (a.cmd == "joy" && a.dry_run) return cmd_joy(nullptr, a);
     SocketCan can(a.iface);
     if (a.cmd == "scan") {
       std::printf("Nghe %s trong %.1f s (không gửi gì)...\n", a.iface.c_str(), a.seconds);
@@ -796,7 +813,7 @@ int main(int argc, char** argv) {
     if (a.cmd == "info") return cmd_info(can, a);
     if (a.cmd == "idle") return cmd_idle(can, a);
     if (a.cmd == "spin") return cmd_spin(can, a);
-    if (a.cmd == "joy") return cmd_joy(can, a);
+    if (a.cmd == "joy") return cmd_joy(&can, a);
     return cmd_setid(can, a);
   } catch (const std::exception& e) {
     std::fprintf(stderr, "esc_tool: %s\n", e.what());
