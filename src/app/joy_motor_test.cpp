@@ -83,7 +83,7 @@ JoyMotorOut JoyMotorTest::update(const RawPilot& raw, double t) {
   } else if (killed_) {
     out.status = "DỪNG (" + why_ + "): thả hết nút để mở khóa";
   } else if (!armed_) {
-    std::string base = selected_ < 0 ? "Bấm mũi tên chọn motor: ↑M1 ↓M2 ←M3 →M4" : "DISARMED: giữ L2 + R2 1 s (cần trái ở đáy) để ARM";
+    std::string base = selected_ < 0 ? "Bấm mũi tên chọn motor: ↑M1 ↓M2 ←M3 →M4" : "DISARMED: giữ L2 + R2 1 s (cần trái ở giữa hoặc dưới) để ARM";
     out.status = why_.empty() ? base : base + " [" + why_ + "]";
   } else {
     out.armed = true;
