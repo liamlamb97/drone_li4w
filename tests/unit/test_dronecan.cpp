@@ -224,3 +224,32 @@ TEST(DroneCan, StopCommandFrameIsAlwaysAllZeroCommands) {
     EXPECT_EQ(f.data[7], 0xC0 | (tid & 0x1F));  // một khung: start + end, toggle 0
   }
 }
+
+TEST(DroneCan, SingleMotorCommandEnforcesHardLimits) {
+  EXPECT_FALSE(single_motor_command(0, 0));
+  EXPECT_FALSE(single_motor_command(0, -5));
+  EXPECT_FALSE(single_motor_command(0, kSpinCmdMax + 1));
+  EXPECT_FALSE(single_motor_command(-1, 100));
+  EXPECT_FALSE(single_motor_command(4, 100));
+  for (int idx = 0; idx < 4; ++idx) {
+    for (int c : {1, 300, kSpinCmdMax}) {
+      const auto cmd = single_motor_command(idx, c);
+      ASSERT_TRUE(cmd);
+      for (int i = 0; i < 4; ++i) EXPECT_EQ((*cmd)[i], i == idx ? c : 0);
+    }
+  }
+}
+
+TEST(DroneCan, SpinFrameCarriesOnlyTheChosenMotor) {
+  // pydronecan: RawCommand(cmd=[0, 300, 0, 0]) từ node 126, transfer_id 9.
+  const auto f = raw_command_frame(*single_motor_command(1, 300), 126, 9);
+  EXPECT_EQ(f.id, 0x1004067eu);
+  EXPECT_EQ(hex_of(f), "0000b010000000c9");
+}
+
+TEST(DroneCan, EstimatedRpmFollowsFirmwareMapping) {
+  EXPECT_DOUBLE_EQ(estimated_rpm(0), 0.0);
+  EXPECT_NEAR(estimated_rpm(1), 1001.1, 0.1);
+  EXPECT_NEAR(estimated_rpm(8191), 10266.0, 1e-9);
+  EXPECT_LT(estimated_rpm(kSpinCmdMax), 2200.0);
+}

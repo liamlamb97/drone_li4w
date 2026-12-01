@@ -199,14 +199,27 @@ std::vector<uint8_t> encode_raw_command(const std::array<int16_t, 4>& cmd) {
   return w.bytes();
 }
 
-CanFrame stop_command_frame(uint8_t src, uint8_t transfer_id) {
+std::optional<std::array<int16_t, 4>> single_motor_command(int esc_index, int cmd) {
+  if (esc_index < 0 || esc_index > 3 || cmd < 1 || cmd > kSpinCmdMax) return std::nullopt;
+  std::array<int16_t, 4> out{0, 0, 0, 0};
+  out[static_cast<std::size_t>(esc_index)] = static_cast<int16_t>(cmd);
+  return out;
+}
+
+double estimated_rpm(int cmd) { return cmd <= 0 ? 0.0 : 1000.0 + (10266.0 - 1000.0) * cmd / 8191.0; }
+
+CanFrame raw_command_frame(const std::array<int16_t, 4>& cmd, uint8_t src, uint8_t transfer_id) {
   Transfer t;
   t.dtid = kEscRawCommandDtid;
   t.src = src;
   t.priority = 16;
   t.transfer_id = transfer_id;
-  t.payload = encode_raw_command({0, 0, 0, 0});
+  t.payload = encode_raw_command(cmd);
   return encode(t, 0).front();
+}
+
+CanFrame stop_command_frame(uint8_t src, uint8_t transfer_id) {
+  return raw_command_frame({0, 0, 0, 0}, src, transfer_id);
 }
 
 std::vector<uint8_t> encode_node_status(const NodeStatus& s) {

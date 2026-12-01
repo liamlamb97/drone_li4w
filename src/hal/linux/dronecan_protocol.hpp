@@ -108,6 +108,14 @@ float half_to_float(uint16_t h);
 // ---- Message ----
 // cmd[i] cho ESC esc_index = i, kẹp vào int14 (-8192..8191). 0 = dừng.
 std::vector<uint8_t> encode_raw_command(const std::array<int16_t, 4>& cmd);
+// Lệnh quay thử một motor (esc_tool spin). Giới hạn cứng, không có cờ nào vượt qua.
+constexpr int kSpinCmdMax = 1000;
+constexpr double kSpinMaxSeconds = 5.0;
+// cmd chỉ ở vị trí esc_index, các vị trí khác 0. nullopt khi esc_index ngoài 0..3 hoặc cmd ngoài 1..kSpinCmdMax.
+std::optional<std::array<int16_t, 4>> single_motor_command(int esc_index, int cmd);
+// Tốc độ đặt ước lượng theo source firmware: cmd 1..8191 → 1000..10266 rpm, tuyến tính. Chưa đo.
+double estimated_rpm(int cmd);
+CanFrame raw_command_frame(const std::array<int16_t, 4>& cmd, uint8_t src, uint8_t transfer_id);
 // Khung RawCommand 4 × 0 (dừng mọi motor) từ nút src. Lệnh idle chỉ được gửi khung này.
 CanFrame stop_command_frame(uint8_t src, uint8_t transfer_id);
 

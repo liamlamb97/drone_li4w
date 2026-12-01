@@ -4,12 +4,15 @@
 //   esc_tool info  [--node N]                        hỏi GetNodeInfo + đọc mọi param (không ghi gì)
 //   esc_tool setid --node-id M --esc-index K [--node N] [--yes]
 //                                                    ghi node ID và esc_index vào flash của ESC
+//   esc_tool spin  --esc-index K --cmd C [--seconds 4]
+//                                                    quay thử MỘT motor (cmd ≤ 1000, ≤ 5 s) để xem chiều quay
 //   esc_tool idle  [--seconds 600]                   gửi RawCommand 4 × 0 ở 50 Hz: ESC thấy có tín hiệu
 //                                                    (hết báo mất tín hiệu) nhưng motor dừng
 // Chung: --iface can0, --local-node 126 (node ID của Pi).
 //
-// Không bao giờ gửi lệnh ga khác 0: idle chỉ gửi stop_command_frame(). setid chỉ chạy khi trên
-// bus có đúng một ESC.
+// Lệnh ga khác 0 chỉ có ở spin, dựng bằng single_motor_command() (giới hạn cứng trong
+// dronecan_protocol.hpp). Mọi đường dừng của spin đều GỬI 0 chứ không im lặng: firmware hiện tại
+// mất lệnh vẫn giữ ga cũ thêm ~2 s. setid và spin chỉ chạy khi trên bus có đúng một ESC.
 // Firmware ESC hiện tại (đồng nghiệp, 2026-11-27): param lưu flash tự động sau khi ghi,
 // node ID mới có hiệu lực sau khi tắt/bật nguồn, không có RestartNode/ExecuteOpcode.
 
@@ -44,6 +47,7 @@ struct Args {
   int node = -1;       // -1: tự tìm (phải có đúng một ESC)
   int new_node = -1;
   int esc_index = -1;
+  int spin_cmd = -1;  // spin bắt buộc ghi --cmd
   bool yes = false;
 };
 
@@ -52,6 +56,7 @@ struct Args {
             << "  esc_tool scan  [--seconds 3]\n"
             << "  esc_tool info  [--node N]\n"
             << "  esc_tool setid --node-id M --esc-index K [--node N] [--yes]\n"
+            << "  esc_tool spin  --esc-index K --cmd C [--seconds 4]\n"
             << "  esc_tool idle  [--seconds 600]\n"
             << "  chung: --iface can0 --local-node 126\n";
   std::exit(2);
@@ -71,7 +76,7 @@ Args parse(int argc, char** argv) {
   if (argc < 2) usage("thiếu lệnh");
   Args a;
   a.cmd = argv[1];
-  if (a.cmd != "scan" && a.cmd != "info" && a.cmd != "setid" && a.cmd != "idle") usage("không hiểu lệnh: " + a.cmd);
+  if (a.cmd != "scan" && a.cmd != "info" && a.cmd != "setid" && a.cmd != "idle" && a.cmd != "spin") usage("không hiểu lệnh: " + a.cmd);
   for (int i = 2; i < argc; ++i) {
     const std::string k = argv[i];
     auto val = [&]() -> std::string {
@@ -88,6 +93,7 @@ Args parse(int argc, char** argv) {
     else if (k == "--node-id") a.new_node = to_int(val(), k);
     else if (k == "--esc-index") a.esc_index = to_int(val(), k);
     else if (k == "--yes") a.yes = true;
+    else if (k == "--cmd") a.spin_cmd = to_int(val(), k);
     else usage("không hiểu tham số: " + k);
   }
   if (a.local_node < 1 || a.local_node > 127) usage("--local-node phải trong 1..127");
@@ -96,6 +102,14 @@ Args parse(int argc, char** argv) {
     if (a.new_node < 1 || a.new_node > 99) usage("--node-id phải trong 1..99");
     if (a.new_node == a.local_node) usage("--node-id trùng node ID của Pi");
     if (a.esc_index < 0 || a.esc_index > 3) usage("--esc-index phải trong 0..3 (thứ tự motor trong mixer)");
+  }
+  if (a.cmd == "spin") {
+    if (a.esc_index < 0 || a.esc_index > 3) usage("--esc-index phải trong 0..3 (M1..M4 = 0..3)");
+    if (!single_motor_command(a.esc_index, a.spin_cmd))
+      usage("--cmd phải trong 1.." + std::to_string(kSpinCmdMax));
+    // Rev-up của firmware mất ~1.8 s (mọi cmd), nên mặc định 4 s để thấy cả lúc chạy kín vòng.
+    if (!a.seconds_set) a.seconds = 4.0;
+    if (a.seconds <= 0 || a.seconds > kSpinMaxSeconds) usage("--seconds phải trong (0, 5]");
   }
   return a;
 }
@@ -445,6 +459,156 @@ int cmd_idle(SocketCan& can, const Args& a) {
   return rc;
 }
 
+// Quay thử một motor: 1 s gửi 0 → T s gửi cmd cho đúng esc_index → 3 s gửi 0.
+// Mọi đường dừng sớm nhảy sang pha gửi 0, không bao giờ im lặng giữa chừng.
+int cmd_spin(SocketCan& can, const Args& a) {
+  constexpr double kPeriod = 0.02, kPrelude = 1.0, kStopPhase = 3.0, kStatusTimeout = 0.4;
+  // Firmware (drive_parameters.h:146-184): rev-up mở vòng 1.8 s lên ~4106 rpm, dòng tới 13 A, MỌI cmd.
+  constexpr double kRevupSeconds = 2.5, kRevupRpm = 4106, kNoStartSeconds = 3.0;
+  std::signal(SIGINT, on_signal);
+  std::signal(SIGTERM, on_signal);
+  std::signal(SIGHUP, on_signal);  // ssh đứt: vẫn đi qua pha gửi 0
+
+  std::printf("Nghe 2 s để kiểm ESC...\n");
+  const BusReport r = listen(can, 2.0);
+  if (r.nodes.size() != 1 || r.anonymous) {
+    print_report(r, 2.0);
+    std::printf("Từ chối: spin cần đúng một ESC trên bus.\n");
+    return 1;
+  }
+  const int node = r.nodes.begin()->first;
+  const NodeSeen& seen = r.nodes.begin()->second;
+  if (!seen.esc) {
+    std::printf("Từ chối: node %d không gửi esc.Status.\n", node);
+    return 1;
+  }
+  if (seen.esc->esc_index != a.esc_index) {
+    std::printf("Từ chối: ESC trên bus là node %d với esc_index %d, không phải %d.\n", node, seen.esc->esc_index,
+                a.esc_index);
+    return 1;
+  }
+  if (seen.esc->voltage < 9.0f) {
+    std::printf("Từ chối: ESC báo %.0f V. Cần pin / nguồn DC ≥ 9 V (chỉ USB thì motor không quay).\n",
+                seen.esc->voltage);
+    return 1;
+  }
+  if (seen.esc->rpm != 0) {
+    std::printf("Từ chối: motor đang báo rpm %d trước khi gửi lệnh.\n", seen.esc->rpm);
+    return 1;
+  }
+
+  const std::array<int16_t, 4> spin = *single_motor_command(a.esc_index, a.spin_cmd);
+  const double expect = estimated_rpm(a.spin_cmd);
+  std::printf("\nSẽ quay M%d (node %d, esc_index %d): cmd %d ≈ %.0f rpm (ước lượng theo source), trong %.1f s.\n"
+              "Lúc khởi động firmware tự đẩy motor lên ~4100 rpm, dòng tới 13 A trong ~1.8 s rồi mới về tốc độ đặt.\n"
+              "Kiểm lại: ĐÃ THÁO CÁNH, khung được giữ chắc, tay tránh xa motor.\n"
+              "Firmware không có bảo vệ quá dòng phần cứng: nên dùng nguồn DC có giới hạn dòng.\n"
+              "Gõ 'quay' rồi Enter để chạy: ",
+              a.esc_index + 1, node, a.esc_index, a.spin_cmd, expect, a.seconds);
+  std::string line;
+  std::getline(std::cin, line);
+  if (line != "quay") {
+    std::printf("Đã hủy, không gửi gì.\n");
+    return 1;
+  }
+
+  enum class Phase { Prelude, Run, Stop };
+  auto phase_name = [](Phase p) { return p == Phase::Prelude ? "chờ" : p == Phase::Run ? "QUAY" : "dừng"; };
+  Reassembler re(known_signature);
+  Phase phase = Phase::Prelude;
+  const double t0 = now_s();
+  double phase_start = t0, next_send = t0, next_print = t0, last_status = t0;
+  std::string abort_reason;
+  std::optional<EscStatus> st;
+  int peak_rpm = 0;
+  uint8_t tid = 0;
+  auto stop_now = [&](const std::string& why) {
+    if (phase == Phase::Stop) return;
+    abort_reason = why;
+    std::printf("\n! %s → chuyển sang gửi cmd = 0\n", why.c_str());
+    phase = Phase::Stop;
+    phase_start = now_s();
+  };
+
+  for (;;) {
+    const double t = now_s();
+    if (phase == Phase::Prelude && t - phase_start >= kPrelude) {
+      phase = Phase::Run;
+      phase_start = t;
+      last_status = t;
+    } else if (phase == Phase::Run && t - phase_start >= a.seconds) {
+      phase = Phase::Stop;
+      phase_start = t;
+    } else if (phase == Phase::Stop && t - phase_start >= kStopPhase) {
+      break;
+    }
+    if (g_stop) stop_now("Ctrl+C / tín hiệu dừng");
+
+    if (t >= next_send) {
+      const CanFrame f = phase == Phase::Run ? raw_command_frame(spin, static_cast<uint8_t>(a.local_node), tid)
+                                             : stop_command_frame(static_cast<uint8_t>(a.local_node), tid);
+      if (!can.send(f) && phase == Phase::Run) stop_now("gửi khung CAN thất bại");
+      tid = static_cast<uint8_t>((tid + 1) & 0x1F);
+      next_send += kPeriod;
+      if (next_send < t) next_send = t + kPeriod;
+    }
+
+    const auto rx = can.recv(std::max(0.0, next_send - now_s()));
+    if (rx && !rx->error) {
+      const auto tr = re.push(rx->frame);
+      if (tr && tr->kind == Kind::Message && tr->dtid == kEscStatus.dtid && tr->src != 0) {
+        const auto e = decode_esc_status(tr->payload);
+        if (e && tr->src == node) {
+          st = e;
+          last_status = now_s();
+          peak_rpm = std::max(peak_rpm, e->rpm);
+          const double run_t = now_s() - phase_start;
+          const double limit = run_t < kRevupSeconds ? 1.25 * kRevupRpm : 1.5 * expect + 300;
+          if (phase == Phase::Run && e->rpm > limit)
+            stop_now("rpm " + std::to_string(e->rpm) + " vượt giới hạn " + std::to_string(static_cast<int>(limit)));
+          // Đã quay rồi lại về 0 giữa pha quay: mất đồng bộ / lỗi khởi động, firmware sẽ rev-up 13 A lại.
+          if (phase == Phase::Run && peak_rpm > 0 && e->rpm == 0) stop_now("motor đã quay rồi về rpm 0 (mất đồng bộ?)");
+        } else if (e && e->rpm != 0) {
+          stop_now("node " + std::to_string(tr->src) + " khác báo rpm " + std::to_string(e->rpm));
+        }
+      }
+    }
+    if (phase == Phase::Run && now_s() - last_status > kStatusTimeout) stop_now("mất esc.Status quá 400 ms");
+    if (phase == Phase::Run && peak_rpm == 0 && now_s() - phase_start > kNoStartSeconds)
+      stop_now("sau 3 s motor vẫn chưa quay (rpm 0)");
+
+    if (now_s() >= next_print) {
+      next_print += 0.2;
+      std::printf("[%4.1f s] %-4s", now_s() - t0, phase_name(phase));
+      if (st) std::printf("  rpm %5d  I %5.2f A  %4.0f V  lỗi %u", st->rpm, st->current, st->voltage, st->error_count);
+      std::printf("\n");
+      std::fflush(stdout);
+    }
+  }
+
+  std::printf("\nĐã gửi cmd = 0 suốt %.0f s cuối. rpm cao nhất %d (dự kiến ≈ %.0f).\n", kStopPhase, peak_rpm, expect);
+  int rc = 0;
+  if (!abort_reason.empty()) {
+    std::printf("Dừng sớm: %s.\n", abort_reason.c_str());
+    rc = 3;
+  }
+  if (!st || now_s() - last_status > 1.0) {
+    std::printf("! Không còn nhận esc.Status: KHÔNG BIẾT motor đã dừng chưa. Nhìn motor, rút nguồn ESC nếu cần.\n");
+    rc = 4;
+  } else if (st->rpm != 0) {
+    std::printf("! Motor vẫn báo rpm %d sau pha dừng. Rút nguồn ESC.\n", st->rpm);
+    rc = 4;
+  } else if (!abort_reason.empty()) {
+    std::printf("Motor đã dừng (rpm 0). Lần chạy này dừng sớm, chưa dùng để kết luận chiều quay.\n");
+  } else if (peak_rpm == 0) {
+    std::printf("Motor không quay (rpm luôn 0). Kiểm nguồn, dây pha, hoặc cmd quá thấp.\n");
+  } else {
+    std::printf("Motor đã dừng (rpm 0). Ghi lại chiều quay nhìn TỪ TRÊN XUỐNG:\n"
+                "  M1, M2 phải CCW (ngược chiều kim đồng hồ); M3, M4 phải CW.\n");
+  }
+  return rc;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -458,6 +622,7 @@ int main(int argc, char** argv) {
     }
     if (a.cmd == "info") return cmd_info(can, a);
     if (a.cmd == "idle") return cmd_idle(can, a);
+    if (a.cmd == "spin") return cmd_spin(can, a);
     return cmd_setid(can, a);
   } catch (const std::exception& e) {
     std::fprintf(stderr, "esc_tool: %s\n", e.what());
