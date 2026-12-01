@@ -47,6 +47,9 @@ constexpr DataType kNodeStatus{341, 0x0f0868d0c1a7c6f1ULL};
 constexpr DataType kGetNodeInfo{1, 0xee468a8121c46a9eULL};
 constexpr DataType kParamGetSet{11, 0xa7b622f939d1a4d5ULL};
 constexpr DataType kEscStatus{1034, 0xa9af28aea2fbb254ULL};
+// RawCommand 4 ESC = 4 × int14 = 7 byte, luôn vừa một khung nên không cần chữ ký.
+// (Firmware ESC ghi chữ ký 0x217F5DE26874135A, khác DSDL 0x217f5c87d7ec951d; không ảnh hưởng.)
+constexpr uint16_t kEscRawCommandDtid = 1030;
 // Nút ẩn danh xin node ID gửi message này (DTID 1, ẩn danh nên chỉ thấy 2 bit thấp của DTID).
 constexpr uint16_t kAllocationDtid = 1;
 
@@ -103,6 +106,11 @@ class BitReader {
 float half_to_float(uint16_t h);
 
 // ---- Message ----
+// cmd[i] cho ESC esc_index = i, kẹp vào int14 (-8192..8191). 0 = dừng.
+std::vector<uint8_t> encode_raw_command(const std::array<int16_t, 4>& cmd);
+// Khung RawCommand 4 × 0 (dừng mọi motor) từ nút src. Lệnh idle chỉ được gửi khung này.
+CanFrame stop_command_frame(uint8_t src, uint8_t transfer_id);
+
 struct NodeStatus {
   uint32_t uptime_s = 0;
   uint8_t health = 0;    // 0 OK, 1 WARNING, 2 ERROR, 3 CRITICAL

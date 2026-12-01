@@ -4,13 +4,18 @@
 //   esc_tool info  [--node N]                        hỏi GetNodeInfo + đọc mọi param (không ghi gì)
 //   esc_tool setid --node-id M --esc-index K [--node N] [--yes]
 //                                                    ghi node ID và esc_index vào flash của ESC
+//   esc_tool idle  [--seconds 600]                   gửi RawCommand 4 × 0 ở 50 Hz: ESC thấy có tín hiệu
+//                                                    (hết báo mất tín hiệu) nhưng motor dừng
 // Chung: --iface can0, --local-node 126 (node ID của Pi).
 //
-// Không gửi lệnh ga. setid chỉ chạy khi trên bus có đúng một ESC.
+// Không bao giờ gửi lệnh ga khác 0: idle chỉ gửi stop_command_frame(). setid chỉ chạy khi trên
+// bus có đúng một ESC.
 // Firmware ESC hiện tại (đồng nghiệp, 2026-11-27): param lưu flash tự động sau khi ghi,
 // node ID mới có hiệu lực sau khi tắt/bật nguồn, không có RestartNode/ExecuteOpcode.
 
+#include <algorithm>
 #include <chrono>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
@@ -35,6 +40,7 @@ struct Args {
   std::string iface = "can0";
   int local_node = 126;
   double seconds = 3.0;
+  bool seconds_set = false;
   int node = -1;       // -1: tự tìm (phải có đúng một ESC)
   int new_node = -1;
   int esc_index = -1;
@@ -46,6 +52,7 @@ struct Args {
             << "  esc_tool scan  [--seconds 3]\n"
             << "  esc_tool info  [--node N]\n"
             << "  esc_tool setid --node-id M --esc-index K [--node N] [--yes]\n"
+            << "  esc_tool idle  [--seconds 600]\n"
             << "  chung: --iface can0 --local-node 126\n";
   std::exit(2);
 }
@@ -64,7 +71,7 @@ Args parse(int argc, char** argv) {
   if (argc < 2) usage("thiếu lệnh");
   Args a;
   a.cmd = argv[1];
-  if (a.cmd != "scan" && a.cmd != "info" && a.cmd != "setid") usage("không hiểu lệnh: " + a.cmd);
+  if (a.cmd != "scan" && a.cmd != "info" && a.cmd != "setid" && a.cmd != "idle") usage("không hiểu lệnh: " + a.cmd);
   for (int i = 2; i < argc; ++i) {
     const std::string k = argv[i];
     auto val = [&]() -> std::string {
@@ -73,7 +80,10 @@ Args parse(int argc, char** argv) {
     };
     if (k == "--iface") a.iface = val();
     else if (k == "--local-node") a.local_node = to_int(val(), k);
-    else if (k == "--seconds") a.seconds = std::stod(val());
+    else if (k == "--seconds") {
+      a.seconds = std::stod(val());
+      a.seconds_set = true;
+    }
     else if (k == "--node") a.node = to_int(val(), k);
     else if (k == "--node-id") a.new_node = to_int(val(), k);
     else if (k == "--esc-index") a.esc_index = to_int(val(), k);
@@ -373,6 +383,71 @@ int cmd_setid(SocketCan& can, const Args& a) {
   return 0;
 }
 
+volatile std::sig_atomic_t g_stop = 0;
+void on_signal(int) { g_stop = 1; }
+
+// Gửi RawCommand 4 × 0 ở 50 Hz, in trạng thái mỗi giây. Dừng gửi ngay khi có ESC báo rpm > 0.
+int cmd_idle(SocketCan& can, const Args& a) {
+  const double seconds = a.seconds_set ? a.seconds : 600.0;
+  constexpr double kPeriod = 0.02;
+  std::signal(SIGINT, on_signal);
+  std::signal(SIGTERM, on_signal);
+  std::printf("Gửi RawCommand 4 × 0 (motor dừng) ở 50 Hz trên %s, tối đa %.0f s. Ctrl+C để dừng.\n"
+              "Dừng gửi thì khoảng 1 s sau ESC báo mất tín hiệu lại (đúng thiết kế).\n",
+              a.iface.c_str(), seconds);
+  Reassembler re(known_signature);
+  std::map<int, NodeSeen> nodes;
+  int sent = 0, failed = 0;
+  uint8_t tid = 0;
+  const double t0 = now_s();
+  double next_send = t0, next_print = t0 + 1.0;
+  int rc = 0;
+  while (!g_stop && now_s() - t0 < seconds) {
+    double t = now_s();
+    if (t >= next_send) {
+      if (can.send(stop_command_frame(static_cast<uint8_t>(a.local_node), tid))) ++sent;
+      else ++failed;
+      tid = static_cast<uint8_t>((tid + 1) & 0x1F);
+      next_send += kPeriod;
+      if (next_send < t) next_send = t + kPeriod;
+    }
+    const auto rx = can.recv(std::max(0.0, next_send - now_s()));
+    if (rx && !rx->error) {
+      if (const auto tr = re.push(rx->frame); tr && tr->kind == Kind::Message && tr->src != 0 &&
+                                                tr->src != a.local_node) {
+        NodeSeen& n = nodes[tr->src];
+        if (tr->dtid == kNodeStatus.dtid) n.status = decode_node_status(tr->payload);
+        if (tr->dtid == kEscStatus.dtid) {
+          n.esc = decode_esc_status(tr->payload);
+          if (n.esc && n.esc->rpm != 0) {
+            std::printf("\n! node %d báo rpm = %d trong khi lệnh là 0. DỪNG GỬI.\n", tr->src, n.esc->rpm);
+            rc = 3;
+            break;
+          }
+        }
+      }
+    }
+    t = now_s();
+    if (t >= next_print) {
+      next_print += 1.0;
+      std::printf("[%4.0f s] gửi %d khung (lỗi gửi %d) |", t - t0, sent, failed);
+      if (nodes.empty()) std::printf(" chưa thấy ESC");
+      for (const auto& [id, n] : nodes) {
+        std::printf(" node %d:", id);
+        if (n.status) std::printf(" %s", health_name(n.status->health));
+        if (n.esc) std::printf(" idx %d lỗi %u rpm %d %.0fV", n.esc->esc_index, n.esc->error_count, n.esc->rpm,
+                               n.esc->voltage);
+        std::printf(" |");
+      }
+      std::printf("\n");
+      std::fflush(stdout);
+    }
+  }
+  std::printf("Đã dừng gửi: %d khung RawCommand 4 × 0, %d lần gửi lỗi.\n", sent, failed);
+  if (failed && !sent) std::printf("  Không gửi được khung nào: can0 có UP không, có ESC nào ACK không?\n");
+  return rc;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -385,6 +460,7 @@ int main(int argc, char** argv) {
       return 0;
     }
     if (a.cmd == "info") return cmd_info(can, a);
+    if (a.cmd == "idle") return cmd_idle(can, a);
     return cmd_setid(can, a);
   } catch (const std::exception& e) {
     std::fprintf(stderr, "esc_tool: %s\n", e.what());

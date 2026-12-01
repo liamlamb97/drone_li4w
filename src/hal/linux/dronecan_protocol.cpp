@@ -190,6 +190,25 @@ float half_to_float(uint16_t h) {
 
 // ---- message ----
 
+std::vector<uint8_t> encode_raw_command(const std::array<int16_t, 4>& cmd) {
+  BitWriter w;
+  for (int16_t c : cmd) {
+    const int v = c < -8192 ? -8192 : (c > 8191 ? 8191 : c);
+    w.put(static_cast<uint64_t>(static_cast<int64_t>(v)) & 0x3FFF, 14);
+  }
+  return w.bytes();
+}
+
+CanFrame stop_command_frame(uint8_t src, uint8_t transfer_id) {
+  Transfer t;
+  t.dtid = kEscRawCommandDtid;
+  t.src = src;
+  t.priority = 16;
+  t.transfer_id = transfer_id;
+  t.payload = encode_raw_command({0, 0, 0, 0});
+  return encode(t, 0).front();
+}
+
 std::vector<uint8_t> encode_node_status(const NodeStatus& s) {
   BitWriter w;
   w.put(s.uptime_s, 32);

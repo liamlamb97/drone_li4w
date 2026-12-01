@@ -197,3 +197,30 @@ TEST(DroneCan, AnonymousAllocationFrameIsRecognised) {
   EXPECT_EQ(t->src, 0);
   EXPECT_EQ(t->dtid, kAllocationDtid);
 }
+
+TEST(DroneCan, RawCommandMatchesPydronecan) {
+  Transfer t;
+  t.dtid = kEscRawCommandDtid;
+  t.src = 126;
+  t.transfer_id = 9;
+  t.payload = encode_raw_command({0, 0, 0, 0});
+  auto fs = encode(t, 0);
+  ASSERT_EQ(fs.size(), 1u);
+  EXPECT_EQ(fs[0].id, 0x1004067eu);
+  EXPECT_EQ(hex_of(fs[0]), "00000000000000c9");
+
+  t.payload = encode_raw_command({100, -1, 8191, -8192});
+  fs = encode(t, 0);
+  ASSERT_EQ(fs.size(), 1u);
+  EXPECT_EQ(hex_of(fs[0]), "6403fffff7c020c9");
+}
+
+TEST(DroneCan, StopCommandFrameIsAlwaysAllZeroCommands) {
+  for (int tid = 0; tid < 64; ++tid) {
+    const CanFrame f = stop_command_frame(126, static_cast<uint8_t>(tid));
+    ASSERT_EQ(f.len, 8);
+    EXPECT_EQ((f.id >> 8) & 0xFFFF, kEscRawCommandDtid);
+    for (int i = 0; i < 7; ++i) EXPECT_EQ(f.data[i], 0) << "tid " << tid << " byte " << i;
+    EXPECT_EQ(f.data[7], 0xC0 | (tid & 0x1F));  // một khung: start + end, toggle 0
+  }
+}
