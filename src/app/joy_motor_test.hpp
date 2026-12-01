@@ -27,7 +27,7 @@ constexpr double kJoyThrottleDeadband = 0.1;  // [chon] nửa trên: phải đ�
 // Mũi tên (D-pad) của tay cầm DragonRise 0079:181c: [do_thuc_te] ghi trên Pi 2026-12-01.
 constexpr int kJoyAxisDpadV = 7;  // ↑ = −32767, ↓ = +32767
 constexpr int kJoyAxisDpadH = 6;  // ← = −32767, → = +32767
-constexpr int kJoyButtonAll = 7;  // R1 [chua_biet: suy từ L1 = 6, L2 = 8, R2 = 9; ghi lại trên Pi]
+constexpr int kJoyButtonAll = 7;  // R1 [do_thuc_te] ghi trên Pi 2026-12-01
 constexpr int kJoyAll = 4;        // giá trị `selected` khi chọn cả 4 motor
 
 struct JoyMotorOut {
