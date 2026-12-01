@@ -712,9 +712,9 @@ int cmd_joy(SocketCan* can, const Args& a) {
       next_send += kPeriod;
       if (next_send < t) next_send = t + kPeriod;
 
-      // Giám sát: chỉ khi đang cho quay.
+      // Giám sát: chỉ khi đang cho quay và có CAN (dry run không có esc.Status để giám sát).
       const int sel = out.selected;
-      if (out.armed && sel >= 0) {
+      if (can && out.armed && sel >= 0) {
         for (int i = 0; i < 4; ++i)
           if (i != sel && esc[i].st && esc[i].st->rpm > 0 && t - last_nonzero[i] > kOtherQuietS)
             joy.trip("M" + std::to_string(i + 1) + " quay dù không được chọn");
