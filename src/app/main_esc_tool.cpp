@@ -7,6 +7,9 @@
 //   esc_tool spin  --esc-index K --cmd C [--seconds 4]
 //                                                    quay thử MỘT motor (cmd ≤ 1000, ≤ 5 s) để xem chiều quay
 //                  [--test-no-arming-status]          chỉ để test: không gửi ArmingStatus
+//                  [--test-cut-all-after S]           test timeout: sau S s quay, Pi im hoàn toàn; đo lúc dừng
+//                  [--test-cut-arming-after S]        test ArmingStatus hết hạn: sau S s ngừng ArmingStatus
+//   esc_tool setid ... [--can-term 0|1]              ghi thêm điện trở 120 Ω (firmware có tham số can_term)
 //   esc_tool joy   [--js /dev/input/js0] [--max-rpm 3000] [--seconds 600] [--dry-run] [--log-dir logs]
 //                                                    thử từng motor bằng tay cầm: mũi tên ↑↓←→ chọn M1..M4, giữ L2+R2 1 s
 //                                                    = ARM, cần trái nửa trên = ga, kéo xuống đáy = DISARM, L1 = KILL
@@ -66,6 +69,9 @@ struct Args {
   int spin_cmd = -1;  // spin bắt buộc ghi --cmd
   bool yes = false;
   bool no_arming = false;
+  double cut_all_after = -1;     // spin test: sau S giây quay, ngừng gửi MỌI THỨ (giả Pi chết), đo lúc motor dừng
+  double cut_arming_after = -1;  // spin test: sau S giây quay, ngừng ArmingStatus (vẫn gửi ga), đo lúc dừng
+  int can_term = -1;             // setid: ghi thêm tham số can_term (0/1) nếu ≥ 0
   bool dry_run = false;
   std::string log_dir = "logs";  // joy: mỗi lần chạy một file CSV    // joy: chỉ đọc tay cầm, không mở CAN, không gửi gì  // chỉ để test: spin không gửi ArmingStatus (ESC đúng phải KHÔNG quay)
 };
@@ -115,6 +121,9 @@ Args parse(int argc, char** argv) {
     else if (k == "--esc-index") a.esc_index = to_int(val(), k);
     else if (k == "--yes") a.yes = true;
     else if (k == "--test-no-arming-status") a.no_arming = true;
+    else if (k == "--test-cut-all-after") a.cut_all_after = std::stod(val());
+    else if (k == "--test-cut-arming-after") a.cut_arming_after = std::stod(val());
+    else if (k == "--can-term") a.can_term = to_int(val(), k);
     else if (k == "--cmd") a.spin_cmd = to_int(val(), k);
     else if (k == "--js") a.js = val();
     else if (k == "--dry-run") a.dry_run = true;
@@ -128,8 +137,14 @@ Args parse(int argc, char** argv) {
     if (a.new_node < 1 || a.new_node > 99) usage("--node-id phải trong 1..99");
     if (a.new_node == a.local_node) usage("--node-id trùng node ID của Pi");
     if (a.esc_index < 0 || a.esc_index > 3) usage("--esc-index phải trong 0..3 (thứ tự motor trong mixer)");
+    if (a.can_term < -1 || a.can_term > 1) usage("--can-term phải là 0 hoặc 1");
   }
   if (a.cmd == "spin") {
+    if (a.cut_all_after >= 0 && a.cut_arming_after >= 0) usage("chỉ dùng một trong --test-cut-all-after / --test-cut-arming-after");
+    const double cut = std::max(a.cut_all_after, a.cut_arming_after);
+    if (cut >= 0 && a.no_arming) usage("--test-cut-* không dùng chung với --test-no-arming-status");
+    if (cut >= 0 && (cut < 2.5 || cut >= (a.seconds_set ? a.seconds : 4.0)))
+      usage("--test-cut-*-after phải ≥ 2.5 s (qua pha khởi động) và < --seconds");
     if (a.esc_index < 0 || a.esc_index > 3) usage("--esc-index phải trong 0..3 (M1..M4 = 0..3)");
     if (!single_motor_command(a.esc_index, a.spin_cmd))
       usage("--cmd phải trong 1.." + std::to_string(kSpinCmdMax) +
@@ -404,7 +419,8 @@ int cmd_setid(SocketCan& can, const Args& a) {
     std::printf("Từ chối: ESC không có đủ param uavcan.node_id và esc_index.\n");
     return 1;
   }
-  std::printf("\nSẽ ghi vào flash ESC node %d: esc_index = %d, uavcan.node_id = %d.\n", node, a.esc_index, a.new_node);
+  std::printf("\nSẽ ghi vào flash ESC node %d: esc_index = %d, uavcan.node_id = %d%s.\n", node, a.esc_index, a.new_node,
+              a.can_term < 0 ? "" : (a.can_term ? ", can_term = 1 (BẬT 120 Ω)" : ", can_term = 0 (tắt 120 Ω)"));
   if (!a.yes) {
     std::printf("Gõ 'ghi' rồi Enter để tiếp tục: ");
     std::string line;
@@ -415,7 +431,13 @@ int cmd_setid(SocketCan& can, const Args& a) {
     }
   }
   // esc_index trước: node_id chỉ đổi sau khi tắt/bật nguồn nên vẫn nói chuyện được với node cũ.
-  const bool ok = write_param(c, node, "esc_index", a.esc_index) && write_param(c, node, "uavcan.node_id", a.new_node);
+  if (a.can_term >= 0 && !params.count("can_term")) {
+    std::printf("Từ chối: firmware ESC này không có tham số can_term.\n");
+    return 1;
+  }
+  const bool ok = write_param(c, node, "esc_index", a.esc_index) &&
+                  (a.can_term < 0 || write_param(c, node, "can_term", a.can_term)) &&
+                  write_param(c, node, "uavcan.node_id", a.new_node);
   if (!ok) return 1;
   std::printf("\nXong. Firmware tự lưu flash trong khoảng 20 ms. Node ID mới có hiệu lực sau khi\n"
               "TẮT NGUỒN ESC RỒI BẬT LẠI. Sau đó chạy: esc_tool scan  (phải thấy node %d, esc_index %d)\n",
@@ -548,8 +570,15 @@ int cmd_spin(SocketCan& can, const Args& a) {
     return 1;
   }
 
-  enum class Phase { Prelude, Run, Stop };
-  auto phase_name = [](Phase p) { return p == Phase::Prelude ? "chờ" : p == Phase::Run ? "QUAY" : "dừng"; };
+  enum class Phase { Prelude, Run, Cut, Stop };
+  auto phase_name = [](Phase p) {
+    return p == Phase::Prelude ? "chờ" : p == Phase::Run ? "QUAY" : p == Phase::Cut ? "CẮT" : "dừng";
+  };
+  // Test cắt (--test-cut-*): pha CẮT kéo dài tới khi ESC báo rpm 0, tối đa kCutMax giây, rồi về pha dừng (gửi 0).
+  constexpr double kCutMax = 3.0;
+  const bool cut_all = a.cut_all_after >= 0, cut_arming = a.cut_arming_after >= 0;
+  const double cut_after = cut_all ? a.cut_all_after : a.cut_arming_after;
+  double cut_t = -1, cut_stop_t = -1, cut_pct0_t = -1;  // pct0: ESC báo ga 0 % (đã bỏ lệnh ga)
   Reassembler re(known_signature);
   Phase phase = Phase::Prelude;
   const double t0 = now_s();
@@ -575,7 +604,17 @@ int cmd_spin(SocketCan& can, const Args& a) {
       phase_start = t;
       last_status = t;
       next_arm = t;  // báo FULLY_ARMED ngay khi bắt đầu quay
+    } else if (phase == Phase::Run && (cut_all || cut_arming) && t - phase_start >= cut_after) {
+      phase = Phase::Cut;
+      cut_t = t;
+      std::printf("\n>>> CẮT %s lúc %.2f s\n", cut_all ? "MỌI KHUNG (Pi im lặng)" : "ArmingStatus (vẫn gửi ga)",
+                  t - t0);
     } else if (phase == Phase::Run && t - phase_start >= a.seconds) {
+      phase = Phase::Stop;
+      phase_start = t;
+      next_arm = t;
+    } else if (phase == Phase::Cut && (cut_stop_t >= 0 || t - cut_t >= kCutMax)) {
+      if (cut_stop_t < 0) std::printf("\n! Motor vẫn quay %.1f s sau khi cắt: FAIL, gửi lại cmd 0 + DISARMED\n", kCutMax);
       phase = Phase::Stop;
       phase_start = t;
       next_arm = t;
@@ -584,8 +623,10 @@ int cmd_spin(SocketCan& can, const Args& a) {
     }
     if (g_stop) stop_now("Ctrl+C / tín hiệu dừng");
 
-    if (t >= next_send) {
-      const CanFrame f = phase == Phase::Run ? raw_command_frame(spin, static_cast<uint8_t>(a.local_node), tid)
+    if (phase == Phase::Cut && cut_all && t >= next_send) {
+      next_send = t + kPeriod;  // Pi im lặng: không gửi gì
+    } else if (t >= next_send) {
+      const CanFrame f = (phase == Phase::Run || phase == Phase::Cut) ? raw_command_frame(spin, static_cast<uint8_t>(a.local_node), tid)
                                              : stop_command_frame(static_cast<uint8_t>(a.local_node), tid);
       if (!can.send(f) && phase == Phase::Run) stop_now("gửi khung CAN thất bại");
       tid = static_cast<uint8_t>((tid + 1) & 0x1F);
@@ -593,7 +634,7 @@ int cmd_spin(SocketCan& can, const Args& a) {
       if (next_send < t) next_send = t + kPeriod;
     }
     // ArmingStatus 10 Hz: FULLY_ARMED chỉ trong pha quay, còn lại DISARMED (thêm một lớp dừng cho firmware cũ).
-    if (!a.no_arming && now_s() >= next_arm) {
+    if (!a.no_arming && phase != Phase::Cut && now_s() >= next_arm) {
       const uint8_t arm = phase == Phase::Run ? kArmingFullyArmed : kArmingDisarmed;
       can.send(arming_status_frame(arm, static_cast<uint8_t>(a.local_node), arm_tid));
       arm_tid = static_cast<uint8_t>((arm_tid + 1) & 0x1F);
@@ -615,6 +656,14 @@ int cmd_spin(SocketCan& can, const Args& a) {
             stop_now("rpm " + std::to_string(e->rpm) + " vượt giới hạn " + std::to_string(static_cast<int>(limit)));
           // Đã quay rồi lại về 0 giữa pha quay: mất đồng bộ / lỗi khởi động, firmware sẽ rev-up 13 A lại.
           if (phase == Phase::Run && peak_rpm > 0 && e->rpm == 0) stop_now("motor đã quay rồi về rpm 0 (mất đồng bộ?)");
+          if (phase == Phase::Cut && e->power_rating_pct == 0 && cut_pct0_t < 0) {
+            cut_pct0_t = now_s();
+            std::printf("\n>>> ESC báo ga 0 %% sau %.2f s kể từ lúc cắt\n", cut_pct0_t - cut_t);
+          }
+          if (phase == Phase::Cut && e->rpm == 0 && cut_stop_t < 0) {
+            cut_stop_t = now_s();
+            std::printf("\n>>> ESC báo rpm 0 sau %.2f s kể từ lúc cắt\n", cut_stop_t - cut_t);
+          }
         } else if (e && e->rpm != 0) {
           stop_now("node " + std::to_string(tr->src) + " khác báo rpm " + std::to_string(e->rpm));
         }
@@ -636,6 +685,12 @@ int cmd_spin(SocketCan& can, const Args& a) {
   }
 
   std::printf("\nĐã gửi cmd = 0 suốt %.0f s cuối. rpm cao nhất %d (dự kiến ≈ %.0f).\n", kStopPhase, peak_rpm, expect);
+  if (cut_t >= 0 && cut_pct0_t >= 0)
+    std::printf("KẾT QUẢ TEST CẮT: ESC bỏ lệnh ga (ga 0 %%) sau %.2f s\n", cut_pct0_t - cut_t);
+  if (cut_t >= 0)
+    std::printf("KẾT QUẢ TEST CẮT (%s): %s (gồm cả thời gian motor quay trơn)\n", cut_all ? "Pi im lặng" : "ngừng ArmingStatus",
+                cut_stop_t >= 0 ? ("motor báo rpm 0 sau " + std::to_string(cut_stop_t - cut_t).substr(0, 4) + " s").c_str()
+                                : "motor KHÔNG dừng trong 3 s");
   int rc = 0;
   if (!abort_reason.empty()) {
     std::printf("Dừng sớm: %s.\n", abort_reason.c_str());
