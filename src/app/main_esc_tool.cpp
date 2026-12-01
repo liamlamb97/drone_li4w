@@ -166,9 +166,6 @@ void print_errors(const BusReport& r) {
   if (r.error_classes & CAN_ERR_ACK) std::printf(" ACK");
   if (r.error_classes & CAN_ERR_PROT) std::printf(" PROT");
   if (r.error_classes & CAN_ERR_CRTL) std::printf(" CRTL");
-  if (r.error_classes & CAN_ERR_CRTL)
-    std::printf("  Lỗi bộ điều khiển (thường là tràn bộ đệm nhận MCP2515): khung đến dồn dập nhanh hơn\n"
-                "  Pi đọc qua SPI, nên bị mất khung.\n");
   if (r.error_classes & CAN_ERR_BUSOFF) std::printf(" BUS-OFF");
   if (r.error_classes & CAN_ERR_BUSERROR) std::printf(" BUSERROR");
   std::printf("\n");
