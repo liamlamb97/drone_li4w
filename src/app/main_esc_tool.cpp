@@ -580,7 +580,9 @@ int cmd_spin(SocketCan& can, const Args& a) {
     if (now_s() >= next_print) {
       next_print += 0.2;
       std::printf("[%4.1f s] %-4s", now_s() - t0, phase_name(phase));
-      if (st) std::printf("  rpm %5d  I %5.2f A  %4.0f V  lỗi %u", st->rpm, st->current, st->voltage, st->error_count);
+      if (st)
+        std::printf("  rpm %5d  ga %3u%%  I %5.2f A  %4.0f V  lỗi %u", st->rpm, st->power_rating_pct, st->current,
+                    st->voltage, st->error_count);
       std::printf("\n");
       std::fflush(stdout);
     }
