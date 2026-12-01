@@ -240,6 +240,16 @@ CanFrame raw_command_frame(const std::array<int16_t, 4>& cmd, uint8_t src, uint8
   return encode(t, 0).front();
 }
 
+CanFrame arming_status_frame(uint8_t status, uint8_t src, uint8_t transfer_id) {
+  Transfer t;
+  t.dtid = kArmingStatusDtid;
+  t.src = src;
+  t.priority = 16;
+  t.transfer_id = transfer_id;
+  t.payload = {status};
+  return encode(t, 0).front();
+}
+
 CanFrame stop_command_frame(uint8_t src, uint8_t transfer_id) {
   return raw_command_frame({0, 0, 0, 0}, src, transfer_id);
 }

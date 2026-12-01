@@ -412,9 +412,9 @@ int cmd_idle(SocketCan& can, const Args& a) {
   Reassembler re(known_signature);
   std::map<int, NodeSeen> nodes;
   int sent = 0, failed = 0;
-  uint8_t tid = 0;
+  uint8_t tid = 0, arm_tid = 0;
   const double t0 = now_s();
-  double next_send = t0, next_print = t0 + 1.0;
+  double next_send = t0, next_print = t0 + 1.0, next_arm = t0;
   int rc = 0;
   while (!g_stop && now_s() - t0 < seconds) {
     double t = now_s();
@@ -424,6 +424,11 @@ int cmd_idle(SocketCan& can, const Args& a) {
       tid = static_cast<uint8_t>((tid + 1) & 0x1F);
       next_send += kPeriod;
       if (next_send < t) next_send = t + kPeriod;
+    }
+    if (t >= next_arm) {  // idle luôn báo DISARMED
+      can.send(arming_status_frame(kArmingDisarmed, static_cast<uint8_t>(a.local_node), arm_tid));
+      arm_tid = static_cast<uint8_t>((arm_tid + 1) & 0x1F);
+      next_arm = t + 0.1;
     }
     const auto rx = can.recv(std::max(0.0, next_send - now_s()));
     if (rx && !rx->error) {
@@ -524,13 +529,15 @@ int cmd_spin(SocketCan& can, const Args& a) {
   std::string abort_reason;
   std::optional<EscStatus> st;
   int peak_rpm = 0;
-  uint8_t tid = 0;
+  uint8_t tid = 0, arm_tid = 0;
+  double next_arm = t0;
   auto stop_now = [&](const std::string& why) {
     if (phase == Phase::Stop) return;
     abort_reason = why;
-    std::printf("\n! %s → chuyển sang gửi cmd = 0\n", why.c_str());
+    std::printf("\n! %s → chuyển sang gửi cmd = 0 và DISARMED\n", why.c_str());
     phase = Phase::Stop;
     phase_start = now_s();
+    next_arm = phase_start;  // báo DISARMED ngay
   };
 
   for (;;) {
@@ -539,9 +546,11 @@ int cmd_spin(SocketCan& can, const Args& a) {
       phase = Phase::Run;
       phase_start = t;
       last_status = t;
+      next_arm = t;  // báo FULLY_ARMED ngay khi bắt đầu quay
     } else if (phase == Phase::Run && t - phase_start >= a.seconds) {
       phase = Phase::Stop;
       phase_start = t;
+      next_arm = t;
     } else if (phase == Phase::Stop && t - phase_start >= kStopPhase) {
       break;
     }
@@ -554,6 +563,13 @@ int cmd_spin(SocketCan& can, const Args& a) {
       tid = static_cast<uint8_t>((tid + 1) & 0x1F);
       next_send += kPeriod;
       if (next_send < t) next_send = t + kPeriod;
+    }
+    // ArmingStatus 10 Hz: FULLY_ARMED chỉ trong pha quay, còn lại DISARMED (thêm một lớp dừng cho firmware cũ).
+    if (now_s() >= next_arm) {
+      const uint8_t arm = phase == Phase::Run ? kArmingFullyArmed : kArmingDisarmed;
+      can.send(arming_status_frame(arm, static_cast<uint8_t>(a.local_node), arm_tid));
+      arm_tid = static_cast<uint8_t>((arm_tid + 1) & 0x1F);
+      next_arm = now_s() + 0.1;
     }
 
     const auto rx = can.recv(std::max(0.0, next_send - now_s()));

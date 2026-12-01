@@ -274,3 +274,11 @@ TEST(DroneCan, SpinRefusesCommandsTheFirmwareWouldReadAsLarge) {
         for (int i = 0; i < 4; ++i) EXPECT_LE(fw[i], i == idx ? kSpinCmdMax : 0) << idx << " " << c;
       }
 }
+
+TEST(DroneCan, ArmingStatusMatchesPydronecan) {
+  auto f = arming_status_frame(kArmingDisarmed, 126, 3);
+  EXPECT_EQ(f.id, 0x10044c7eu);
+  EXPECT_EQ(hex_of(f), "00c3");
+  f = arming_status_frame(kArmingFullyArmed, 126, 3);
+  EXPECT_EQ(hex_of(f), "ffc3");
+}

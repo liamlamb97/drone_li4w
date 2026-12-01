@@ -121,6 +121,12 @@ std::optional<std::array<int16_t, 4>> single_motor_command(int esc_index, int cm
 // Tốc độ đặt ước lượng theo source firmware: cmd 1..8191 → 1000..10266 rpm, tuyến tính. Chưa đo.
 double estimated_rpm(int cmd);
 CanFrame raw_command_frame(const std::array<int16_t, 4>& cmd, uint8_t src, uint8_t transfer_id);
+// uavcan.equipment.safety.ArmingStatus: 1 byte, một khung. ArduPilot gửi khi arm; bản firmware ESC cũ
+// ép ga về 0 khi chưa nhận giá trị khác DISARMED (theo đọc source bản backup).
+constexpr uint16_t kArmingStatusDtid = 1100;
+constexpr uint8_t kArmingDisarmed = 0;
+constexpr uint8_t kArmingFullyArmed = 255;
+CanFrame arming_status_frame(uint8_t status, uint8_t src, uint8_t transfer_id);
 // Khung RawCommand 4 × 0 (dừng mọi motor) từ nút src. Lệnh idle chỉ được gửi khung này.
 CanFrame stop_command_frame(uint8_t src, uint8_t transfer_id);
 
