@@ -527,6 +527,7 @@ int cmd_spin(SocketCan& can, const Args& a) {
   constexpr double kPeriod = 0.02, kPrelude = 1.0, kStopPhase = 3.0, kStatusTimeout = 0.4;
   // Firmware (drive_parameters.h:146-184): rev-up mở vòng 1.8 s lên ~4106 rpm, dòng tới 13 A, MỌI cmd.
   constexpr double kRevupSeconds = 2.5, kRevupRpm = 4106, kNoStartSeconds = 3.0;
+  constexpr int kSpunRpm = 300;
   std::signal(SIGINT, on_signal);
   std::signal(SIGTERM, on_signal);
   std::signal(SIGHUP, on_signal);  // ssh đứt: vẫn đi qua pha gửi 0
@@ -662,7 +663,10 @@ int cmd_spin(SocketCan& can, const Args& a) {
           if (phase == Phase::Run && e->rpm > limit)
             stop_now("rpm " + std::to_string(e->rpm) + " vượt giới hạn " + std::to_string(static_cast<int>(limit)));
           // Đã quay rồi lại về 0 giữa pha quay: mất đồng bộ / lỗi khởi động, firmware sẽ rev-up 13 A lại.
-          if (phase == Phase::Run && peak_rpm > 0 && e->rpm == 0) stop_now("motor đã quay rồi về rpm 0 (mất đồng bộ?)");
+          // Chỉ coi là "đã quay" khi rpm đã lên rõ (> 300): ngay lúc bắt đầu ESC có thể báo rpm nhỏ do nhiễu
+          // (đo 2026-12-02 trên M4: rpm 6 ở khung đầu rồi 0 → từng dừng nhầm).
+          if (phase == Phase::Run && peak_rpm > kSpunRpm && e->rpm == 0)
+            stop_now("motor đã quay rồi về rpm 0 (mất đồng bộ?)");
           if (phase == Phase::Cut && e->power_rating_pct == 0 && cut_pct0_t < 0) {
             cut_pct0_t = now_s();
             std::printf("\n>>> ESC báo ga 0 %% sau %.2f s kể từ lúc cắt\n", cut_pct0_t - cut_t);
@@ -677,7 +681,7 @@ int cmd_spin(SocketCan& can, const Args& a) {
       }
     }
     if (phase == Phase::Run && now_s() - last_status > kStatusTimeout) stop_now("mất esc.Status quá 400 ms");
-    if (phase == Phase::Run && peak_rpm == 0 && now_s() - phase_start > kNoStartSeconds)
+    if (phase == Phase::Run && peak_rpm <= kSpunRpm && now_s() - phase_start > kNoStartSeconds)
       stop_now("sau 3 s motor vẫn chưa quay (rpm 0)");
 
     if (now_s() >= next_print) {
