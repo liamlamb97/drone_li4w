@@ -355,6 +355,12 @@ std::map<std::string, GetSetResponse> read_params(Client& c, int node) {
       break;
     }
     if (g->name.empty()) break;
+    // Tham số lỗi (địa chỉ lệnh, thanh ghi fault) in thêm dạng hex để tra trong firmware.
+    const bool hex = g->value.tag == ParamValue::Tag::Integer &&
+                     (g->name.find("pc") != std::string::npos || g->name.find("cfsr") != std::string::npos ||
+                      g->name.find("hfsr") != std::string::npos || g->name.find("addr") != std::string::npos);
+    if (hex) std::printf("  [%u] %-16s = 0x%08llx\n", i, g->name.c_str(), static_cast<unsigned long long>(g->value.i));
+    else
     std::printf("  [%u] %-16s = %-6s (mặc định %s, %s..%s)\n", i, g->name.c_str(), to_string(g->value).c_str(),
                 to_string(g->default_value).c_str(), to_string(g->min_value).c_str(), to_string(g->max_value).c_str());
     out[g->name] = *g;
