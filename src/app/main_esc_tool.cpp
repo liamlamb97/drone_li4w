@@ -629,6 +629,14 @@ int cmd_spin(SocketCan& can, const Args& a) {
     }
     if (g_stop) stop_now("Ctrl+C / tín hiệu dừng");
 
+    // ArmingStatus 10 Hz: FULLY_ARMED chỉ trong pha quay, còn lại DISARMED. Gửi TRƯỚC RawCommand trong cùng chu kỳ:
+    // firmware an toàn (6cc16cc) dừng cứng nếu thấy ga > 0 khi ArmingStatus còn DISARMED.
+    if (!a.no_arming && phase != Phase::Cut && now_s() >= next_arm) {
+      const uint8_t arm = phase == Phase::Run ? kArmingFullyArmed : kArmingDisarmed;
+      can.send(arming_status_frame(arm, static_cast<uint8_t>(a.local_node), arm_tid));
+      arm_tid = static_cast<uint8_t>((arm_tid + 1) & 0x1F);
+      next_arm = now_s() + 0.1;
+    }
     if (phase == Phase::Cut && cut_all && t >= next_send) {
       next_send = t + kPeriod;  // Pi im lặng: không gửi gì
     } else if (t >= next_send) {
@@ -638,13 +646,6 @@ int cmd_spin(SocketCan& can, const Args& a) {
       tid = static_cast<uint8_t>((tid + 1) & 0x1F);
       next_send += kPeriod;
       if (next_send < t) next_send = t + kPeriod;
-    }
-    // ArmingStatus 10 Hz: FULLY_ARMED chỉ trong pha quay, còn lại DISARMED (thêm một lớp dừng cho firmware cũ).
-    if (!a.no_arming && phase != Phase::Cut && now_s() >= next_arm) {
-      const uint8_t arm = phase == Phase::Run ? kArmingFullyArmed : kArmingDisarmed;
-      can.send(arming_status_frame(arm, static_cast<uint8_t>(a.local_node), arm_tid));
-      arm_tid = static_cast<uint8_t>((arm_tid + 1) & 0x1F);
-      next_arm = now_s() + 0.1;
     }
 
     const auto rx = can.recv(std::max(0.0, next_send - now_s()));
