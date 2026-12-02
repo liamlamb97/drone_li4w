@@ -41,6 +41,7 @@ add_library(drone_app STATIC
   src/hal/linux/bno055_imu.cpp
   src/hal/linux/dronecan_protocol.cpp
   src/hal/linux/socketcan.cpp
+  src/hal/linux/tof_zones.cpp
   src/hal/fake/scripted_pilot.cpp
   src/app/config.cpp
   src/app/logger.cpp
@@ -50,9 +51,27 @@ target_link_libraries(drone_app PUBLIC drone_core)
 find_package(Threads REQUIRED)
 target_link_libraries(drone_app PUBLIC Threads::Threads)
 
+# ToF VL53L8CX: driver ULD của ST (BSD-3) để NGOÀI repo, chỉ ra đường dẫn khi build.
+option(DRONE_WITH_VL53L8CX "Build VL53L8CX ToF (needs VL53L8CX_ULD_DIR = .../stm32duino-VL53L8CX/src)" OFF)
+if(DRONE_WITH_VL53L8CX)
+  if(NOT VL53L8CX_ULD_DIR)
+    message(FATAL_ERROR "DRONE_WITH_VL53L8CX=ON cần -DVL53L8CX_ULD_DIR=<thư mục chứa vl53l8cx_api.c>")
+  endif()
+  enable_language(C)
+  add_library(vl53l8cx_uld STATIC ${VL53L8CX_ULD_DIR}/vl53l8cx_api.c ${VL53L8CX_ULD_DIR}/vl53l8cx_platform.c)
+  target_include_directories(vl53l8cx_uld SYSTEM PUBLIC ${VL53L8CX_ULD_DIR})
+  set_target_properties(vl53l8cx_uld PROPERTIES COMPILE_OPTIONS "-w")  # mã của ST, không áp cờ cảnh báo của ta
+  add_library(drone_tof STATIC src/hal/linux/vl53l8cx_range.cpp)
+  target_link_libraries(drone_tof PUBLIC drone_app vl53l8cx_uld)
+  target_compile_definitions(drone_tof PUBLIC DRONE_WITH_VL53L8CX=1)
+endif()
+
 # Chương trình trên Pi: IMU thật, chưa có motor.
 add_executable(drone_pi src/app/main_pi.cpp)
 target_link_libraries(drone_pi PRIVATE drone_app)
+if(DRONE_WITH_VL53L8CX)
+  target_link_libraries(drone_pi PRIVATE drone_tof)
+endif()
 
 # Làm quen từng ESC DroneCAN qua can0: quét, đọc thông tin, đặt node ID / esc_index.
 add_executable(esc_tool src/app/main_esc_tool.cpp)
@@ -87,6 +106,7 @@ if(DRONE_TESTS)
     tests/unit/test_bno055.cpp
     tests/unit/test_dronecan.cpp
     tests/unit/test_joy_motor_test.cpp
+    tests/unit/test_tof_zones.cpp
   )
   target_link_libraries(unit_tests PRIVATE drone_app GTest::gtest_main)
   target_compile_definitions(unit_tests PRIVATE DRONE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
