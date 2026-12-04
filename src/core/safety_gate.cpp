@@ -10,11 +10,14 @@ SafeCommand SafetyGate::apply(FlightState state, const MotorThrust& requested) {
     case FlightState::Disarmed:
     case FlightState::Fault:
       return SafeCommand(out);
+    case FlightState::Starting:
     case FlightState::Armed:
       out.fill(p_.idle_thrust);
       return SafeCommand(out);
     case FlightState::Flying:
     case FlightState::Landing:
+    case FlightState::AltManual:
+    case FlightState::BlindLanding:
       for (int i = 0; i < kMotors; ++i) {
         if (!std::isfinite(requested[i])) {
           ++non_finite_count_;

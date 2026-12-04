@@ -87,9 +87,7 @@ FlightState FlightStateMachine::update(const FsmInput& in) {
   }
 
   // 2. Lỗi an toàn khi motor đang quay.
-  const bool motors_on = state_ == FlightState::Armed || state_ == FlightState::Flying ||
-                         state_ == FlightState::Landing;
-  if (motors_on) {
+  if (motors_on(state_)) {
     if (in.imu_fault) { go(FlightState::Fault, "IMU 故障"); return state_; }
     if (in.loop_fault) { go(FlightState::Fault, "控制迴圈延遲"); return state_; }
     if (tilt_fault) { go(FlightState::Fault, "傾斜超過限制"); return state_; }
@@ -129,6 +127,11 @@ FlightState FlightStateMachine::update(const FsmInput& in) {
       else if (in.t >= landing_deadline_) go(FlightState::Disarmed, "降落逾時");
       else if (in.pilot.link_ok && in.pilot.climb_active && in.alt.valid)
         go(FlightState::Flying, "飛手重新接手控制");
+      break;
+
+    case FlightState::Starting:      // chưa có luật: thêm ở M4 / M7 (tạm)
+    case FlightState::AltManual:
+    case FlightState::BlindLanding:
       break;
 
     case FlightState::Fault:

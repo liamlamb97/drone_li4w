@@ -44,3 +44,28 @@ TEST(SafetyGate, NonFiniteCutsAllMotors) {
 // SafeCommand bad(MotorThrust{1, 1, 1, 1});
 static_assert(!std::is_constructible_v<SafeCommand, MotorThrust>,
               "chỉ SafetyGate được tạo SafeCommand");
+
+TEST(Types, AirborneAndMotorsOnCoverEveryState) {
+  const FlightState all[] = {FlightState::Disarmed, FlightState::Armed,        FlightState::Flying,
+                             FlightState::Landing,  FlightState::Fault,        FlightState::Starting,
+                             FlightState::AltManual, FlightState::BlindLanding};
+  for (FlightState s : all) {
+    const bool air = s == FlightState::Flying || s == FlightState::Landing ||
+                     s == FlightState::AltManual || s == FlightState::BlindLanding;
+    EXPECT_EQ(airborne(s), air) << to_string(s);
+    EXPECT_EQ(motors_on(s), air || s == FlightState::Starting || s == FlightState::Armed)
+        << to_string(s);
+    EXPECT_STRNE(to_string(s), "?");
+  }
+}
+
+TEST(Types, EscSummaryDefaultIsNotReady) {
+  const EscSummary d{};
+  EXPECT_FALSE(d.ready);
+  EXPECT_FALSE(d.spinning);
+  EXPECT_FALSE(d.stalled);
+  const EscSummary h = EscSummary::healthy();
+  EXPECT_TRUE(h.ready);
+  EXPECT_TRUE(h.spinning);
+  EXPECT_FALSE(h.stalled);
+}

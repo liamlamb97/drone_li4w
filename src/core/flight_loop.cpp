@@ -41,7 +41,7 @@ CycleRecord FlightLoop::step() {
         gyro_cal_.update(*sample, dt);
         if (gyro_cal_.ready()) estimator_.set_gyro_bias(gyro_cal_.bias());
       }
-      const bool in_flight = prev_state_ == FlightState::Flying || prev_state_ == FlightState::Landing;
+      const bool in_flight = airborne(prev_state_);
       estimator_.update(*sample, dt, in_flight);
       alt_est_.predict(estimator_.estimate().q, sample->accel, dt);
     } else {
@@ -86,7 +86,7 @@ CycleRecord FlightLoop::step() {
 
   // 4. Điều khiển (chỉ khi đang bay).
   MotorThrust requested{};
-  const bool flying = state == FlightState::Flying || state == FlightState::Landing;
+  const bool flying = airborne(state);
   if (flying && r.imu_ok) {
     double roll_sp = r.pilot.roll_sp, pitch_sp = r.pilot.pitch_sp, yaw_rate_sp = r.pilot.yaw_rate_sp;
     const double cos_tilt = std::cos(tilt_of(r.att));

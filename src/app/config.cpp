@@ -22,9 +22,11 @@ std::string trim(const std::string& s) {
 
 }  // namespace
 
-void apply_config_text(Params& p, const std::string& text, const std::string& source) {
+std::set<std::string> apply_config_text(Params& p, const std::string& text, const std::string& source) {
   auto dfields = p.double_fields();
   auto ifields = p.int_fields();
+  auto lfields = p.int_list_fields();
+  std::set<std::string> keys;
   std::istringstream in(text);
   std::string line;
   int lineno = 0;
@@ -37,6 +39,8 @@ void apply_config_text(Params& p, const std::string& text, const std::string& so
     if (eq == std::string::npos) fail(where, "thiếu '='");
     const std::string key = trim(line.substr(0, eq));
     const std::string val = trim(line.substr(eq + 1));
+
+    if (key == "bench_mode") fail(where, "bench_mode không phải tham số: chỉ đặt từ dòng lệnh");
 
     bool found = false;
     for (auto& f : dfields) {
@@ -59,16 +63,52 @@ void apply_config_text(Params& p, const std::string& text, const std::string& so
         found = true;
       }
     }
+    for (auto& f : lfields) {
+      if (key != f.name) continue;
+      std::vector<int> v;
+      std::istringstream parts(val);
+      std::string item;
+      while (std::getline(parts, item, ',')) {
+        item = trim(item);
+        std::size_t used = 0;
+        int x = 0;
+        try { x = std::stoi(item, &used); } catch (...) { used = 0; }
+        if (used != item.size() || item.empty()) fail(where, "phần tử không phải số nguyên: " + item);
+        v.push_back(x);
+      }
+      if (v.size() != f.count) fail(where, key + " cần đúng " + std::to_string(f.count) + " số nguyên");
+      for (std::size_t i = 0; i < f.count; ++i) f.values[i] = v[i];
+      found = true;
+    }
     if (!found) fail(where, "không có tham số tên '" + key + "'");
+    keys.insert(key);
   }
+  return keys;
 }
 
-void load_config_file(Params& p, const std::string& path) {
+std::set<std::string> load_config_file(Params& p, const std::string& path) {
   std::ifstream in(path);
   if (!in) throw std::runtime_error("không mở được config: " + path);
   std::stringstream ss;
   ss << in.rdbuf();
-  apply_config_text(p, ss.str(), path);
+  return apply_config_text(p, ss.str(), path);
+}
+
+const std::vector<std::string>& required_pi_keys() {
+  static const std::vector<std::string> keys = {
+      "range_offset_m", "alt_max_m", "alt_unlearned_max_m", "hover_thrust_guess", "esc_nodes",
+      "arm_battery_min_v", "att_kp", "rate_rp_kp", "rate_rp_ki", "rate_rp_kd", "rate_yaw_kp",
+      "rate_yaw_ki", "alt_kp", "vz_kp", "vz_ki", "vz_i_limit"};
+  return keys;
+}
+
+std::vector<std::string> missing_required_keys(const std::set<std::string>& read) {
+  std::vector<std::string> miss;
+  for (const auto& k : required_pi_keys())
+    if (!read.count(k)) miss.push_back(k);
+  // Tạm (§21.2): phải có tether_mode hoặc hover_tether để biết có được ARM khi chưa đo hover.
+  if (!read.count("tether_mode") && !read.count("hover_tether")) miss.push_back("tether_mode");
+  return miss;
 }
 
 }  // namespace drone
