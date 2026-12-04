@@ -28,6 +28,7 @@ add_library(drone_core STATIC
   src/core/mixer.cpp
   src/core/pilot_mapper.cpp
   src/core/flight_state_machine.cpp
+  src/core/motor_rpm.cpp
   src/core/safety_gate.cpp
   src/core/flight_loop.cpp
 )
@@ -96,6 +97,7 @@ if(DRONE_TESTS)
     tests/unit/test_math.cpp
     tests/unit/test_mixer.cpp
     tests/unit/test_pilot_mapper.cpp
+    tests/unit/test_motor_rpm.cpp
     tests/unit/test_safety_gate.cpp
     tests/unit/test_flight_state_machine.cpp
     tests/unit/test_estimator.cpp
@@ -112,4 +114,13 @@ if(DRONE_TESTS)
   target_compile_definitions(unit_tests PRIVATE DRONE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
   include(GoogleTest)
   gtest_discover_tests(unit_tests)
+
+  # AT1: SafeCommand chỉ SafetyGate tạo được, kiểm lúc biên dịch.
+  # Bản có dòng cấm PHẢI lỗi vì "private"; bản đối chứng (-DCONTROL=1) PHẢI biên dịch được.
+  set(_safecmd_cc ${CMAKE_CXX_COMPILER} -std=c++17 -fsyntax-only -I${CMAKE_SOURCE_DIR}/src
+      ${CMAKE_SOURCE_DIR}/tests/compile_fail/safecommand_ctor.cpp)
+  add_test(NAME AT1_compile_fail_safecommand COMMAND ${_safecmd_cc})
+  set_tests_properties(AT1_compile_fail_safecommand PROPERTIES
+    PASS_REGULAR_EXPRESSION "is private within this context")
+  add_test(NAME AT1_compile_ok_safecommand_control COMMAND ${_safecmd_cc} -DCONTROL=1)
 endif()

@@ -69,3 +69,85 @@ TEST(Types, EscSummaryDefaultIsNotReady) {
   EXPECT_TRUE(h.spinning);
   EXPECT_FALSE(h.stalled);
 }
+
+// ---- M2: SafeCommand mang rpm + armed ----
+#include "core/motor_rpm.hpp"
+
+TEST(TC4_Gate, StartingAndArmedGiveIdle) {
+  Params p;
+  SafetyGate g(p);
+  for (auto s : {FlightState::Starting, FlightState::Armed}) {
+    const SafeCommand c = g.apply(s, {1, 1, 1, 1});
+    for (int i = 0; i < kMotors; ++i) {
+      EXPECT_EQ(c.thrust()[i], p.idle_thrust) << to_string(s);
+      EXPECT_NEAR(c.rpm()[i], 1856.0, 0.1) << to_string(s);
+    }
+    EXPECT_TRUE(c.armed()) << to_string(s);
+    EXPECT_FALSE(c.non_finite());
+  }
+}
+
+TEST(AT1_Gate, SafeCommandCtorIsPrivate) {
+  static_assert(!std::is_constructible_v<SafeCommand, MotorThrust>);
+  static_assert(!std::is_constructible_v<SafeCommand, MotorThrust, MotorRpm, bool, bool>);
+  static_assert(!std::is_constructible_v<SafeCommand, MotorThrust, MotorRpm, bool>);
+  static_assert(std::is_copy_constructible_v<SafeCommand>);
+  SUCCEED();
+}
+
+TEST(AT1_Gate, ArmedFlagFollowsMotorsOnForEveryState) {
+  Params p;
+  SafetyGate g(p);
+  const FlightState all[] = {FlightState::Disarmed, FlightState::Armed,        FlightState::Flying,
+                             FlightState::Landing,  FlightState::Fault,        FlightState::Starting,
+                             FlightState::AltManual, FlightState::BlindLanding};
+  for (FlightState s : all) {
+    const SafeCommand c = g.apply(s, {0.3, 0.3, 0.3, 0.3});
+    EXPECT_EQ(c.armed(), motors_on(s)) << to_string(s);
+    if (!motors_on(s)) {
+      for (int i = 0; i < kMotors; ++i) {
+        EXPECT_EQ(c.thrust()[i], 0.0) << to_string(s);
+        EXPECT_EQ(c.rpm()[i], 0.0) << to_string(s);
+      }
+    }
+  }
+}
+
+TEST(TC4_Gate, RpmFollowsThrustInAirborneStates) {
+  Params p;
+  SafetyGate g(p);
+  for (auto s : {FlightState::Flying, FlightState::Landing, FlightState::AltManual,
+                 FlightState::BlindLanding}) {
+    const SafeCommand c = g.apply(s, {1.5, -0.2, 0.25, 0.6});
+    EXPECT_EQ(c.thrust()[0], 1.0);
+    EXPECT_EQ(c.thrust()[1], 0.0);
+    for (int i = 0; i < kMotors; ++i) EXPECT_EQ(c.rpm()[i], thrust_to_rpm(c.thrust()[i], p));
+    EXPECT_EQ(c.rpm()[1], 0.0);
+    EXPECT_NEAR(c.rpm()[2], 4150.0, 1e-9);
+    EXPECT_TRUE(c.armed());
+  }
+}
+
+TEST(AT6_Gate, NonFiniteFlagsZeroesAndDisarmsCommand) {
+  Params p;
+  SafetyGate g(p);
+  const SafeCommand c = g.apply(FlightState::Flying, {0.5, NAN, 0.5, 0.5});
+  for (int i = 0; i < kMotors; ++i) {
+    EXPECT_EQ(c.thrust()[i], 0.0);
+    EXPECT_EQ(c.rpm()[i], 0.0);
+  }
+  EXPECT_TRUE(c.non_finite());
+  EXPECT_FALSE(c.armed());
+  const SafeCommand ok = g.apply(FlightState::Flying, {0.5, 0.5, 0.5, 0.5});
+  EXPECT_FALSE(ok.non_finite());
+}
+
+TEST(AT1_Gate, AllOffIsZeroAndDisarmed) {
+  const SafeCommand c = SafetyGate::all_off();
+  for (int i = 0; i < kMotors; ++i) {
+    EXPECT_EQ(c.thrust()[i], 0.0);
+    EXPECT_EQ(c.rpm()[i], 0.0);
+  }
+  EXPECT_FALSE(c.armed());
+  EXPECT_FALSE(c.non_finite());
+}
