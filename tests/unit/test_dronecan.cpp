@@ -1,7 +1,7 @@
 // Vector mong đợi sinh bằng pydronecan 1.0.27 (thư viện DroneCAN chính thức cho Python).
 #include <gtest/gtest.h>
 
-#include "hal/linux/dronecan_protocol.hpp"
+#include "hal_can/dronecan_protocol.hpp"
 
 using namespace drone::dronecan;
 

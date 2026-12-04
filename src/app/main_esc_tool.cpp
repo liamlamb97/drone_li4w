@@ -43,9 +43,9 @@
 
 #include "app/joy_motor_test.hpp"
 #include "core/params.hpp"
-#include "hal/linux/dronecan_protocol.hpp"
+#include "hal_can/dronecan_protocol.hpp"
 #include "hal/linux/joystick.hpp"
-#include "hal/linux/socketcan.hpp"
+#include "hal_can/socketcan.hpp"
 
 using namespace drone;
 using namespace drone::dronecan;

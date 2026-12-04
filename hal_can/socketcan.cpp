@@ -1,4 +1,4 @@
-#include "hal/linux/socketcan.hpp"
+#include "hal_can/socketcan.hpp"
 
 #include <linux/can.h>
 #include <linux/can/error.h>

@@ -40,17 +40,24 @@ add_library(drone_app STATIC
   src/hal/linux/serial_port.cpp
   src/hal/linux/bno055_protocol.cpp
   src/hal/linux/bno055_imu.cpp
-  src/hal/linux/dronecan_protocol.cpp
-  src/hal/linux/socketcan.cpp
   src/hal/linux/tof_zones.cpp
   src/hal/fake/scripted_pilot.cpp
   src/app/config.cpp
   src/app/logger.cpp
-  src/app/joy_motor_test.cpp
 )
 target_link_libraries(drone_app PUBLIC drone_core)
 find_package(Threads REQUIRED)
 target_link_libraries(drone_app PUBLIC Threads::Threads)
+
+# AT1: mã hóa DroneCAN + socket nằm ở hal_can/ (ngoài src/). Include path của hal_can/ là gốc repo
+# và KHÔNG đi theo drone_app / drone_pi; chỉ thư viện bàn và test được thấy (PUBLIC của chúng).
+add_library(hal_can_proto STATIC hal_can/dronecan_protocol.cpp hal_can/socketcan.cpp)
+target_include_directories(hal_can_proto PUBLIC ${CMAKE_SOURCE_DIR})
+target_link_libraries(hal_can_proto PUBLIC drone_core)
+
+# Công cụ bàn (esc_tool, joy_motor_test): nói thẳng với ESC, ngoài phạm vi drone_pi.
+add_library(drone_bench STATIC src/app/joy_motor_test.cpp)
+target_link_libraries(drone_bench PUBLIC drone_app hal_can_proto)
 
 # ToF VL53L8CX: driver ULD của ST (BSD-3) để NGOÀI repo, chỉ ra đường dẫn khi build.
 option(DRONE_WITH_VL53L8CX "Build VL53L8CX ToF (needs VL53L8CX_ULD_DIR = .../stm32duino-VL53L8CX/src)" OFF)
@@ -76,7 +83,7 @@ endif()
 
 # Làm quen từng ESC DroneCAN qua can0: quét, đọc thông tin, đặt node ID / esc_index.
 add_executable(esc_tool src/app/main_esc_tool.cpp)
-target_link_libraries(esc_tool PRIVATE drone_app)
+target_link_libraries(esc_tool PRIVATE drone_app drone_bench)
 
 if(DRONE_WITH_GZ)
   find_package(gz-transport13 REQUIRED)
@@ -110,7 +117,7 @@ if(DRONE_TESTS)
     tests/unit/test_joy_motor_test.cpp
     tests/unit/test_tof_zones.cpp
   )
-  target_link_libraries(unit_tests PRIVATE drone_app GTest::gtest_main)
+  target_link_libraries(unit_tests PRIVATE drone_app drone_bench GTest::gtest_main)
   target_compile_definitions(unit_tests PRIVATE DRONE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
   include(GoogleTest)
   gtest_discover_tests(unit_tests)
@@ -123,4 +130,19 @@ if(DRONE_TESTS)
   set_tests_properties(AT1_compile_fail_safecommand PROPERTIES
     PASS_REGULAR_EXPRESSION "is private within this context")
   add_test(NAME AT1_compile_ok_safecommand_control COMMAND ${_safecmd_cc} -DCONTROL=1)
+
+  # AT1 lớp 2: include path của drone_pi (src/) không thấy hal_can/; đối chứng thêm gốc repo thì thấy.
+  set(_mainpi_cc ${CMAKE_CXX_COMPILER} -std=c++17 -fsyntax-only -I${CMAKE_SOURCE_DIR}/src
+      ${CMAKE_SOURCE_DIR}/tests/compile_fail/main_pi_cannot_encode.cpp)
+  add_test(NAME AT1_compile_fail_main_pi COMMAND ${_mainpi_cc})
+  set_tests_properties(AT1_compile_fail_main_pi PROPERTIES
+    PASS_REGULAR_EXPRESSION "dronecan_protocol.hpp: No such file")
+  add_test(NAME AT1_compile_ok_main_pi_control
+           COMMAND ${_mainpi_cc} -DCONTROL=1 -I${CMAKE_SOURCE_DIR})
+
+  # AT1 lint: mã hóa CAN chỉ ở danh sách cho phép; mẫu vi phạm PHẢI bị bắt.
+  add_test(NAME AT1_lint_can_gate COMMAND ${CMAKE_SOURCE_DIR}/tests/lint_can_gate.sh ${CMAKE_SOURCE_DIR})
+  add_test(NAME AT1_lint_can_gate_catches_violation
+           COMMAND ${CMAKE_SOURCE_DIR}/tests/lint_can_gate.sh ${CMAKE_SOURCE_DIR}/tests/compile_fail/lint_bad)
+  set_tests_properties(AT1_lint_can_gate_catches_violation PROPERTIES WILL_FAIL TRUE)
 endif()

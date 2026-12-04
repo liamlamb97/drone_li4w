@@ -1,4 +1,4 @@
-#include "hal/linux/dronecan_protocol.hpp"
+#include "hal_can/dronecan_protocol.hpp"
 
 #include <algorithm>
 #include <cmath>
