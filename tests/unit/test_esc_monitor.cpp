@@ -113,7 +113,7 @@ TEST_F(TC3_Monitor, PctMismatchNotSpinning) {
   const EscSummary s = mon.summary(t);
   EXPECT_TRUE(s.ready) << "lệnh bị hiểu sai không phải lỗi liên lạc";
   EXPECT_FALSE(s.spinning);
-  EXPECT_TRUE(contains(s, "ESC 1")) << s.why.data();
+  EXPECT_TRUE(contains(s, "M2 (node 66)")) << s.why.data();
   u[1].pct_offset = 2;  // đúng ngưỡng
   run(0.5);
   EXPECT_TRUE(mon.summary(t).spinning);
@@ -127,13 +127,13 @@ TEST_F(TC3_Monitor, WhyNamesWhichEsc) {
   run(0.1);
   const EscSummary e = mon.summary(t);
   EXPECT_FALSE(e.ready);
-  EXPECT_TRUE(contains(e, "ESC 2")) << e.why.data();
+  EXPECT_TRUE(contains(e, "M3 (node 67)")) << e.why.data();
   u[2].err = 0;
   u[3].send_status = false;
   run(0.3);
   const EscSummary m = mon.summary(t);
   EXPECT_FALSE(m.ready);
-  EXPECT_TRUE(contains(m, "ESC 3")) << m.why.data();
+  EXPECT_TRUE(contains(m, "M4 (node 68)")) << m.why.data();
   EXPECT_LT(std::strlen(m.why.data()), m.why.size() - 1) << "lý do bị cắt";
 }
 
@@ -146,7 +146,7 @@ TEST_F(AT5_Monitor, StatusMissing0p2s) {
   run(0.05);
   const EscSummary s = mon.summary(t);
   EXPECT_FALSE(s.ready);
-  EXPECT_TRUE(contains(s, "ESC 1")) << s.why.data();
+  EXPECT_TRUE(contains(s, "M2 (node 66)")) << s.why.data();
 }
 
 TEST_F(AT5_Monitor, NodeStatusMissing3s) {
@@ -158,7 +158,7 @@ TEST_F(AT5_Monitor, NodeStatusMissing3s) {
   run(0.2);  // t = 3.1
   const EscSummary s = mon.summary(t);
   EXPECT_FALSE(s.ready);
-  EXPECT_TRUE(contains(s, "ESC 0")) << s.why.data();
+  EXPECT_TRUE(contains(s, "M1 (node 69)")) << s.why.data();
 }
 
 TEST_F(AT5_Monitor, ErrorCodeAfterGrace) {
@@ -171,7 +171,7 @@ TEST_F(AT5_Monitor, ErrorCodeAfterGrace) {
   run(0.8);  // t = 1.8 s
   const EscSummary s = mon.summary(t);
   EXPECT_FALSE(s.ready);
-  EXPECT_TRUE(contains(s, "ESC 0")) << s.why.data();
+  EXPECT_TRUE(contains(s, "M1 (node 69)")) << s.why.data();
   EXPECT_TRUE(contains(s, "7")) << s.why.data();
   u[0].err = 0;
   run(0.05);

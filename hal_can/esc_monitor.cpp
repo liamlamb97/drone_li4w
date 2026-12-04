@@ -77,6 +77,7 @@ void EscMonitor::on_command(const std::array<int, 4>& cmd, bool armed, double t)
 }
 
 EscSummary EscMonitor::summary(double t) const {
+  const auto node_of = [this](int i) { return p_.esc_nodes[static_cast<std::size_t>(i)]; };
   EscSummary out;
   out.why.fill('\0');
   const bool grace_over = t_first_cmd_ != kNever && t - t_first_cmd_ >= p_.esc_err_grace_s;
@@ -124,19 +125,19 @@ EscSummary EscMonitor::summary(double t) const {
   } else if (wrong) {
     put_why(out, "node %d báo esc_index %d", wrong_.node, wrong_.index);
   } else if (first_missing >= 0) {
-    put_why(out, "ESC %d mất esc.Status", first_missing);
+    put_why(out, "M%d (node %d) mất esc.Status", first_missing + 1, node_of(first_missing));
   } else if (first_node_missing >= 0) {
-    put_why(out, "ESC %d mất NodeStatus", first_node_missing);
+    put_why(out, "M%d (node %d) mất NodeStatus", first_node_missing + 1, node_of(first_node_missing));
   } else if (first_err >= 0) {
-    put_why(out, "ESC %d mã lỗi %u", first_err, static_cast<unsigned>(slot_[static_cast<std::size_t>(first_err)].st.error_count));
+    put_why(out, "M%d (node %d) mã lỗi %u", first_err + 1, node_of(first_err), static_cast<unsigned>(slot_[static_cast<std::size_t>(first_err)].st.error_count));
   } else if (first_stall >= 0) {
-    put_why(out, "ESC %d kẹt (rpm 0)", first_stall);
+    put_why(out, "M%d (node %d) kẹt (rpm 0)", first_stall + 1, node_of(first_stall));
   } else if (all_spin_cmd && !out.spinning) {
     for (int i = 0; i < 4; ++i) {
       const Slot& s = slot_[static_cast<std::size_t>(i)];
       if (s.spin_since == kNever || t - s.spin_since < p_.esc_spin_settle_s) continue;
-      if (!s.pct_ok) { put_why(out, "ESC %d ga %% lệch lệnh", i); break; }
-      if (!s.rpm_ok) { put_why(out, "ESC %d rpm lệch lệnh", i); break; }
+      if (!s.pct_ok) { put_why(out, "M%d (node %d) ga %% lệch lệnh", i + 1, node_of(i)); break; }
+      if (!s.rpm_ok) { put_why(out, "M%d (node %d) rpm lệch lệnh", i + 1, node_of(i)); break; }
     }
   }
   return out;
