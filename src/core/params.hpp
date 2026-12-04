@@ -96,12 +96,12 @@ struct Params {
   double takeoff_stick = 0.5;       // [chon] cần trái lên quá mức này khi ARMED = cất cánh
   double land_h_m = 0.10;           // [chon] dưới độ cao này ...
   double land_vz_m_s = 0.2;         // [chon] ... và |v_z| nhỏ hơn ...
-  double land_time_s = 1.0;         // [chon] ... suốt chừng này = đã đáp
+  double land_time_s = 0.5;         // [chon] ... suốt chừng này = đã đáp (F3b, TC6 ≤ 1 s)
   double auto_disarm_s = 5.0;       // [chon] ARMED mà không cất cánh chừng này = tự disarm
   double tilt_fault_deg = 60;       // [chon] Phần 1
   double tilt_fault_s = 0.1;        // [chon] Phần 1
   double pilot_timeout_s = 0.5;     // [chon] Phần 1
-  double landing_descent_m_s = 0.5;    // [chon] LANDING có độ cao: hạ đều
+  double landing_descent_m_s = 0.4;    // [chon] F3a; LANDING có độ cao: hạ đều
   double landing_margin_s = 3.0;    // [chon] LANDING có độ cao: quá h/descent + chừng này thì tắt
   // Chỉ dùng khi LANDING mà mất độ cao: hạ hở vòng.
   double landing_thrust_ratio = 0.85;  // [uoc_luong] × ga hover

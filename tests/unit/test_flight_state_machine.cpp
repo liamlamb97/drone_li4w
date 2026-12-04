@@ -148,17 +148,17 @@ TEST_F(Fsm, LinkLossLandsUntilTouchdown) {
   in.alt = {0.5, -0.5, true};
   EXPECT_EQ(run(1.0), FlightState::Landing);
   in.alt = {0.05, 0.0, true};  // chạm đất
-  EXPECT_EQ(run(0.9), FlightState::Landing);
+  EXPECT_EQ(run(0.4), FlightState::Landing);  // land_time_s 0.5 (F3b)
   EXPECT_EQ(run(0.2), FlightState::Disarmed);
   EXPECT_EQ(fsm.reason(), "降落完成");
 }
 
 TEST_F(Fsm, LandingDeadlineIsTrackedButDoesNotDisarm) {
-  take_off();  // ở 1 m: hạn = 1 / 0.5 + 3 = 5 s
+  take_off();  // ở 1 m: hạn = 1 / 0.4 + 3 = 5.5 s (landing_descent 0.4, F3a)
   in.pilot.link_ok = false;
   run(0.52);
   ASSERT_EQ(fsm.state(), FlightState::Landing);
-  EXPECT_EQ(run(4.9), FlightState::Landing);  // độ cao "kẹt" ở 1 m
+  EXPECT_EQ(run(5.4), FlightState::Landing);  // độ cao "kẹt" ở 1 m
   EXPECT_FALSE(fsm.landing_expired());
   EXPECT_EQ(run(0.2), FlightState::Landing);  // §16.3: hết hạn không DISARM
   EXPECT_TRUE(fsm.landing_expired());
@@ -178,7 +178,7 @@ TEST_F(Fsm, StickDownOnGroundLandsThenAutoDisarms) {
   take_off();
   stick(-0.5);
   in.alt = {0.05, 0.0, true};
-  EXPECT_EQ(run(0.9), FlightState::Flying);
+  EXPECT_EQ(run(0.4), FlightState::Flying);  // land_time_s 0.5 (F3b)
   EXPECT_EQ(run(0.2), FlightState::Armed);
   EXPECT_EQ(fsm.reason(), "已降落");
   stick(0.0);
@@ -433,13 +433,13 @@ TEST_F(TC6_Landing, CauseEscBatteryCannotBeOverridden) {
 }
 
 TEST_F(TC6_Landing, DeadlineNotExtended) {
-  take_off();  // 1 m: hạn = 5 s
+  take_off();  // 1 m: hạn = 1 / 0.4 + 3 = 5.5 s
   in.pilot.link_ok = false;
   run(0.6);
   ASSERT_EQ(fsm.state(), FlightState::Landing);
   in.alt = {3.0, 0.0, true};  // độ cao ước lượng nhảy lên: hạn không dài thêm
   in.esc.ready = false;       // đổi nguyên nhân cũng không đẩy lùi hạn
-  run(5.0);
+  run(5.5);
   EXPECT_TRUE(fsm.landing_expired());
 }
 

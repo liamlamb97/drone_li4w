@@ -113,6 +113,10 @@ CycleRecord FlightLoop::step() {
       alt_ctl_.hold(r.alt.h);
     }
   }
+  if (!motors_on(state)) {  // xuống đất: lần bay sau học lại
+    hover_still_s_ = 0;
+    alt_ctl_.set_hover_learned(false);
+  }
   prev_state_ = state;
 
   // 4. Điều khiển (chỉ khi đang bay).
@@ -124,14 +128,19 @@ CycleRecord FlightLoop::step() {
     if (state == FlightState::Flying) {
       r.vz_sp = alt_ctl_.vz_setpoint(r.pilot.climb, r.alt.h);
       r.collective = alt_ctl_.collective(r.vz_sp, r.alt.vz, cos_tilt, dt);
+      // Học ga hover: bay có độ cao, |vz| nhỏ, liên tục hover_learn_s → hover_est_ là số đo.
+      if (r.alt.valid && std::abs(r.alt.vz) < p_.hover_learn_vz_tol) hover_still_s_ += dt;
+      else hover_still_s_ = 0;
+      if (hover_still_s_ >= p_.hover_learn_s) alt_ctl_.set_hover_learned(true);
       // Ước lượng ga hover (lọc τ ≈ 1 s) để dành cho lúc phải hạ hở vòng.
       hover_est_ += (dt / (1.0 + dt)) * (r.collective * cos_tilt - hover_est_);
+      alt_ctl_.set_hover_ref(hover_est_);
     } else {
       roll_sp = pitch_sp = yaw_rate_sp = 0;  // LANDING: giữ thăng bằng
       if (fsm_.landing_blind()) {
         r.collective = p_.landing_thrust_ratio * hover_est_;
       } else {
-        r.vz_sp = -p_.landing_descent_m_s;
+        r.vz_sp = alt_ctl_.clamp_slow_zone(-p_.landing_descent_m_s, r.alt.h);
         r.collective = alt_ctl_.collective(r.vz_sp, r.alt.vz, cos_tilt, dt);
       }
     }

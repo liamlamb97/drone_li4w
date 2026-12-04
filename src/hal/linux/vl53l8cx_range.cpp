@@ -91,7 +91,9 @@ Vl53l8cxRange::~Vl53l8cxRange() {
 }
 
 std::optional<RangeSample> Vl53l8cxRange::poll() {
-  std::lock_guard<std::mutex> lk(mu_);
+  // Thread ToF ưu tiên thấp đang giữ khóa: không chờ (G7), chu kỳ này coi như chưa có mẫu.
+  std::unique_lock<std::mutex> lk(mu_, std::try_to_lock);
+  if (!lk.owns_lock()) return std::nullopt;
   auto s = latest_;
   latest_.reset();
   return s;

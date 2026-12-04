@@ -163,3 +163,133 @@ TEST(AltitudeController, CollectiveClampedAndTiltCompensated) {
   c.reset();
   EXPECT_EQ(c.collective(+10, 0, 1.0, kDt), p.collective_max);
 }
+
+// ---- M5: vùng chậm, trần mềm, giới hạn khi chưa học hover, feedforward, slew (TC5/TC6) ----
+
+TEST(TC5_Alt, VzSetpointSlowZoneClamp0p3) {
+  Params p;
+  AltitudeController c(p);
+  c.hold(0.2);
+  // Dưới 0.3 m: kéo hết cần xuống cũng chỉ hạ ≤ 0.3 m/s; thả cần (P độ cao) cũng bị kẹp.
+  EXPECT_NEAR(c.vz_setpoint(-1.0, 0.25), -p.touchdown_vz_m_s, 1e-9);
+  c.hold(0.0);
+  EXPECT_GE(c.vz_setpoint(0.0, 0.25), -p.touchdown_vz_m_s - 1e-9);
+  EXPECT_NEAR(c.clamp_slow_zone(-0.4, 0.1), -0.3, 1e-9);
+  // Trên vùng chậm không kẹp; lên không bị kẹp.
+  EXPECT_NEAR(c.vz_setpoint(-1.0, 0.6), -p.descent_max_m_s, 1e-9);
+  EXPECT_NEAR(c.clamp_slow_zone(0.8, 0.1), 0.8, 1e-9);
+}
+
+TEST(TC5_Alt, SoftCeilingSqrt) {
+  Params p;
+  p.alt_kp = 2.0;
+  p.ceiling_decel = 0.5;
+  p.climb_max_m_s = 2.0;
+  p.alt_max_m = 2.0;
+  AltitudeController c(p);
+  c.hold(0.5);
+  // Cách trần 1 m: tuyến tính 2.0, căn bậc hai sqrt(2·0.5·1) = 1.0 → lấy giá trị chặt hơn.
+  EXPECT_NEAR(c.vz_setpoint(1.0, 1.0), 1.0, 1e-9);
+  // Cách trần 0.1 m: tuyến tính 0.2 < căn 0.316 → tuyến tính (không nới).
+  EXPECT_NEAR(c.vz_setpoint(1.0, 1.9), 0.2, 1e-9);
+  // Mọi h dưới trần: không bao giờ vượt cả hai luật.
+  for (double h = 0.4; h < 2.0; h += 0.05) {
+    const double x = p.alt_max_m - h;
+    EXPECT_LE(c.vz_setpoint(1.0, h), std::min(p.alt_kp * x, std::sqrt(2 * p.ceiling_decel * x)) + 1e-9);
+  }
+  // Quá trần: không đặt lên.
+  EXPECT_LE(c.vz_setpoint(1.0, 2.1), 0.0);
+}
+
+TEST(TC5_Alt, UnlearnedMaxClampUntilHoverLearned) {
+  Params p;
+  p.alt_max_m = 1.2;
+  p.alt_unlearned_max_m = 0.3;
+  AltitudeController c(p);
+  c.hold(0.2);
+  EXPECT_NEAR(c.ceiling_m(), 0.3, 1e-9);
+  EXPECT_LE(c.vz_setpoint(1.0, 0.3), 1e-9);  // chưa học: đã ở 0.3 m thì không lên nữa
+  EXPECT_LE(c.h_sp(), 0.3 + 1e-9);
+  c.set_hover_learned(true);
+  EXPECT_NEAR(c.ceiling_m(), 1.2, 1e-9);
+  EXPECT_GT(c.vz_setpoint(1.0, 0.3), 0.3);
+  // Mặc định (sim): alt_unlearned_max_m = alt_max_m → không tác dụng.
+  Params d;
+  AltitudeController c2(d);
+  EXPECT_NEAR(c2.ceiling_m(), d.alt_max_m, 1e-9);
+}
+
+TEST(TC5_Alt, HoverRefFeedforwardOnlyWhenEnabled) {
+  Params p;
+  p.use_hover_ref_ff = 1;
+  AltitudeController c(p);
+  c.set_hover_ref(0.38);
+  EXPECT_NEAR(c.collective(0, 0, 1.0, kDt), 0.38, 1e-9);
+  // Ga hover thật 0.38 (đoán 0.5): feedforward đúng ngay, giữ được độ cao không cần chờ tích phân.
+  double h = 0.5, vz = 0, T = 0;
+  c.hold(0.5);
+  c.reset();
+  for (int i = 0; i < 400; ++i) {  // 2 s
+    T = c.collective(c.vz_setpoint(0.0, h), vz, 1.0, kDt);
+    vz += kGravity * (T / 0.38 - 1.0) * kDt;
+    h += vz * kDt;
+  }
+  EXPECT_NEAR(h, 0.5, 0.005);
+}
+
+TEST(TC5_Alt, SimKeepsGuessFeedforward) {
+  Params p;  // use_hover_ref_ff = 0 (sim)
+  AltitudeController c(p);
+  c.set_hover_ref(0.38);
+  EXPECT_NEAR(c.collective(0, 0, 1.0, kDt), p.hover_thrust_guess, 1e-9);
+}
+
+TEST(TC5_Alt, StickReleaseHoldsAltitude) {
+  Params p;
+  AltitudeController c(p);
+  c.hold(0.4);
+  c.vz_setpoint(1.0, 0.7);  // đang leo, gạt cần
+  EXPECT_NEAR(c.h_sp(), 0.7, 1e-9);
+  c.vz_setpoint(0.0, 0.75);  // thả cần: giữ độ cao đã đặt, không về 0.4
+  EXPECT_NEAR(c.h_sp(), 0.7, 1e-9);
+  EXPECT_NEAR(c.vz_setpoint(0.0, 0.75), -p.alt_kp * 0.05, 1e-9);
+}
+
+TEST(TC5_Alt, SlewFromMeasuredVzAtRegain) {
+  Params p;
+  AltitudeController c(p);
+  c.hold(1.0);
+  c.begin_slew(-0.8);  // ToF có lại khi đang rơi −0.8 m/s, lệnh phi công = giữ độ cao (đích ≈ 0)
+  const double dt = 0.01;
+  double prev = -0.8;
+  for (int i = 0; i < 20; ++i) {  // 0.2 s
+    const double v = c.vz_setpoint(0.0, 1.0, dt);
+    EXPECT_LE(v - prev, p.vz_sp_slew * dt + 1e-9);
+    prev = v;
+  }
+  EXPECT_NEAR(prev, -0.8 + p.vz_sp_slew * 0.2, 1e-6);
+  // Vùng chậm thắng slew: dưới 0.3 m kẹp ngay, không dịu dần.
+  AltitudeController c2(p);
+  c2.hold(0.2);
+  c2.begin_slew(-0.8);
+  EXPECT_NEAR(c2.vz_setpoint(-1.0, 0.2, dt), -p.touchdown_vz_m_s, 1e-9);
+}
+
+TEST(TC6_Alt, TouchdownVzLeq0p5FromSlowZone) {
+  Params p;
+  EXPECT_NEAR(p.landing_descent_m_s, 0.4, 1e-12);
+  EXPECT_NEAR(p.land_time_s, 0.5, 1e-12);
+  AltitudeController c(p);
+  const double hover_true = p.hover_thrust_guess;
+  double h = 0.6, vz = 0, T = 0, vz_touch = 0;
+  c.hold(h);
+  for (int i = 0; i < 6000 && h > 0; ++i) {
+    const double vz_sp = c.vz_setpoint(-1.0, h);  // cần xuống hết
+    T = c.collective(vz_sp, vz, 1.0, kDt);
+    vz += kGravity * (T / hover_true - 1.0) * kDt;
+    h += vz * kDt;
+    vz_touch = vz;
+  }
+  EXPECT_LE(h, 0.0);
+  EXPECT_GE(vz_touch, -0.5);
+}

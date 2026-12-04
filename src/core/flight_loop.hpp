@@ -84,6 +84,7 @@ class FlightLoop {
   int bad_samples_ = 0;
   double prev_cycle_t_ = -1;
   int overruns_ = 0;
+  double hover_still_s_ = 0;  // thời gian liên tục đứng yên trên không (học hover)
   double hover_est_;  // ga hover lọc 1 s, chỉ dùng khi hạ hở vòng
   MotorThrust last_requested_{};
   FlightState prev_state_ = FlightState::Disarmed;
