@@ -43,6 +43,7 @@ struct NoPilot : PilotInput {
 };
 struct DiscardMotors : MotorSink {
   void write(const SafeCommand&) override {}
+  EscSummary status() override { return EscSummary::healthy(); }
 };
 
 struct Args {

@@ -56,6 +56,7 @@ struct FakePilot : PilotInput {
 struct FakeMotors : MotorSink {
   MotorThrust last{};
   void write(const SafeCommand& cmd) override { last = cmd.thrust(); }
+  EscSummary status() override { return EscSummary::healthy(); }
 };
 
 class Loop : public ::testing::Test {

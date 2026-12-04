@@ -43,7 +43,9 @@ bool SocketCan::send(const dronecan::CanFrame& f) {
   c.can_id = (f.id & CAN_EFF_MASK) | CAN_EFF_FLAG;
   c.can_dlc = f.len;
   std::memcpy(c.data, f.data.data(), f.len);
-  return ::write(fd_, &c, sizeof c) == static_cast<ssize_t>(sizeof c);
+  if (::send(fd_, &c, sizeof c, MSG_DONTWAIT) == static_cast<ssize_t>(sizeof c)) return true;
+  ++send_errors_;
+  return false;
 }
 
 std::optional<SocketCan::Rx> SocketCan::recv(double timeout_s) {
@@ -65,6 +67,19 @@ std::optional<SocketCan::Rx> SocketCan::recv(double timeout_s) {
     std::memcpy(rx.frame.data.data(), c.data, rx.frame.len);
     return rx;
   }
+}
+
+std::optional<dronecan::CanFrame> SocketCan::recv_nonblocking() {
+  for (int i = 0; i < 64; ++i) {  // chặn trên: bus lỗi liên tục không giữ vòng lặp
+    const auto rx = recv(0);
+    if (!rx) return std::nullopt;
+    if (rx->error) {
+      ++bus_errors_;
+      continue;
+    }
+    return rx->frame;
+  }
+  return std::nullopt;
 }
 
 }  // namespace drone

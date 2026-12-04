@@ -44,6 +44,7 @@ class GzWorld : public ImuSource, public RangeSource, public MotorSink, public C
   std::optional<ImuSample> wait_sample(double timeout_s) override;
   std::optional<RangeSample> poll() override;
   void write(const SafeCommand& cmd) override;
+  EscSummary status() override { return EscSummary::healthy(); }  // ESC mô phỏng luôn khỏe
   double now() override;
 
   Truth truth();

@@ -33,6 +33,9 @@ class MotorSink {
  public:
   virtual ~MotorSink() = default;
   virtual void write(const SafeCommand& cmd) = 0;  // không chặn
+  // Tóm tắt 4 ESC cho FSM. Thuần ảo: sim / bản giả trả EscSummary::healthy() tường minh (không "mở khi lỗi").
+  virtual EscSummary status() = 0;
+  virtual EscDetails detail() const { return {}; }  // chỉ cho log
 };
 
 class Clock {

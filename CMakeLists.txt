@@ -55,9 +55,17 @@ add_library(hal_can_proto STATIC hal_can/dronecan_protocol.cpp hal_can/socketcan
 target_include_directories(hal_can_proto PUBLIC ${CMAKE_SOURCE_DIR})
 target_link_libraries(hal_can_proto PUBLIC drone_core)
 
+# Cổng duy nhất tới ESC của drone_pi: monitor + sink; hal_can/ chỉ PRIVATE (không tới nơi dùng).
+add_library(drone_can STATIC hal_can/esc_monitor.cpp src/hal/linux/can_motor_sink.cpp)
+target_link_libraries(drone_can PUBLIC drone_core PRIVATE hal_can_proto)
+
 # Công cụ bàn (esc_tool, joy_motor_test): nói thẳng với ESC, ngoài phạm vi drone_pi.
 add_library(drone_bench STATIC src/app/joy_motor_test.cpp)
 target_link_libraries(drone_bench PUBLIC drone_app hal_can_proto)
+
+# Cùng nguồn với drone_can nhưng hal_can/ PUBLIC, chỉ cho target test.
+add_library(drone_can_testing STATIC hal_can/esc_monitor.cpp src/hal/linux/can_motor_sink.cpp)
+target_link_libraries(drone_can_testing PUBLIC hal_can_proto)
 
 # ToF VL53L8CX: driver ULD của ST (BSD-3) để NGOÀI repo, chỉ ra đường dẫn khi build.
 option(DRONE_WITH_VL53L8CX "Build VL53L8CX ToF (needs VL53L8CX_ULD_DIR = .../stm32duino-VL53L8CX/src)" OFF)
@@ -116,8 +124,10 @@ if(DRONE_TESTS)
     tests/unit/test_dronecan.cpp
     tests/unit/test_joy_motor_test.cpp
     tests/unit/test_tof_zones.cpp
+    tests/unit/test_esc_monitor.cpp
+    tests/unit/test_can_motor_sink.cpp
   )
-  target_link_libraries(unit_tests PRIVATE drone_app drone_bench GTest::gtest_main)
+  target_link_libraries(unit_tests PRIVATE drone_app drone_bench drone_can_testing GTest::gtest_main)
   target_compile_definitions(unit_tests PRIVATE DRONE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
   include(GoogleTest)
   gtest_discover_tests(unit_tests)
