@@ -24,7 +24,7 @@ class CanMotorSink : public MotorSink {
   EscDetails detail() const override;
 
   // esc_shutdown_s giây gửi lệnh 0 + DISARMED ở esc_shutdown_hz (qua write(SafetyGate::all_off())). Chặn.
-  void shutdown();  // idempotent
+  void shutdown() override;  // idempotent
 
  private:
   bool send_arming(uint8_t status);

@@ -317,3 +317,62 @@ TEST(AT9_Loop, DefaultOptionsForbidFlying) {
   for (double t = 0; t < 1.0; t += 0.005) loop.step();
   EXPECT_EQ(loop.fsm().state(), FlightState::Armed) << loop.fsm().reason();
 }
+
+// ---- M6: học ga hover và feedforward hover_ref chỉ ở FLYING ----
+
+class TC5_Loop : public Loop {};
+
+TEST_F(TC5_Loop, HoverLearnedAfterStillTimeAndResetOnGround) {
+  arm_gesture_and_wait_armed();
+  pilot.row.ly = 1.0;
+  run(0.5);
+  pilot.row.ly = 0.0;
+  ASSERT_EQ(loop.fsm().state(), FlightState::Flying) << loop.fsm().reason();
+  EXPECT_FALSE(loop.altitude().hover_learned()) << "vừa cất cánh: chưa học";
+  run(p.hover_learn_s - 1.0);
+  EXPECT_FALSE(loop.altitude().hover_learned()) << "chưa đủ hover_learn_s đứng yên";
+  run(1.6);
+  EXPECT_TRUE(loop.altitude().hover_learned()) << "đứng yên đủ hover_learn_s: đã học";
+
+  pilot.row.kill = true;  // xuống đất → lần bay sau học lại
+  ASSERT_EQ(run(0.005).state, FlightState::Disarmed);
+  EXPECT_FALSE(loop.altitude().hover_learned());
+}
+
+TEST_F(TC5_Loop, MovingResetsHoverLearningTimer) {
+  arm_gesture_and_wait_armed();
+  pilot.row.ly = 1.0;
+  run(0.5);
+  pilot.row.ly = 0.0;
+  run(p.hover_learn_s - 0.5);
+  ASSERT_FALSE(loop.altitude().hover_learned());
+  p.hover_learn_vz_tol = 0.0;  // mọi vz đều "đang chuyển động": bộ đếm về 0
+  run(1.0);
+  p.hover_learn_vz_tol = 0.2;
+  run(p.hover_learn_s - 0.5);
+  EXPECT_FALSE(loop.altitude().hover_learned()) << "bộ đếm phải bắt đầu lại từ 0";
+  run(1.0);
+  EXPECT_TRUE(loop.altitude().hover_learned());
+}
+
+TEST_F(TC5_Loop, HoverRefFedOnlyWhileFlying) {
+  arm_gesture_and_wait_armed();
+  ASSERT_EQ(loop.fsm().state(), FlightState::Armed) << loop.fsm().reason();
+  run(0.5);
+  EXPECT_EQ(loop.altitude().hover_ref(), 0.0) << "ARMED: không nạp hover_ref";
+
+  pilot.row.ly = 1.0;
+  run(0.5);
+  pilot.row.ly = 0.0;
+  run(0.5);
+  ASSERT_EQ(loop.fsm().state(), FlightState::Flying);
+  const double in_flight = loop.altitude().hover_ref();
+  EXPECT_GT(in_flight, 0.0) << "FLYING: nạp hover_ref";
+
+  range.drop = true;  // mất ToF → LANDING mù
+  run(0.4);
+  ASSERT_EQ(loop.fsm().state(), FlightState::Landing);
+  const double entering = loop.altitude().hover_ref();
+  run(0.5);
+  EXPECT_EQ(loop.altitude().hover_ref(), entering) << "LANDING: hover_ref đứng yên";
+}

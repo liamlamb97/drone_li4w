@@ -35,6 +35,8 @@ class AltitudeController {
   double collective(double vz_sp, double vz, double cos_tilt, double dt);
 
   double h_sp() const { return h_sp_; }
+  bool hover_learned() const { return hover_learned_; }
+  double hover_ref() const { return hover_ref_; }
 
  private:
   const Params& p_;

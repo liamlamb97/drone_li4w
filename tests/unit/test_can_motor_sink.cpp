@@ -4,7 +4,15 @@
 #include <cstring>
 
 #include "core/motor_rpm.hpp"
+#include <csignal>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+
+#include "app/logger.hpp"
+#include "app/run_session.hpp"
 #include "fake_esc_bus.hpp"
+#include "fake_flight_rig.hpp"
 #include "hal_can/can_motor_sink_impl.hpp"
 
 using namespace drone;
@@ -289,3 +297,90 @@ TEST_F(AT1_Sink, OnlySafeCommandReachesBus) {
         << f.dtid;
   }
 }
+
+// Bật nguồn → DISARMED → ARM → STARTING → ARMED → FLYING → KILL → thoát bình thường, trên FakeEscBus,
+// ghi log thật. Log mẫu: nếu có DRONE_SAMPLE_LOG thì ghi vào đó (TC8_plot_log_smoke dùng lại).
+TEST_F(TC1_PowerOn, FullCycleOnFakeBus) {
+  StepImu imu{clk};
+  StepRange range{clk, p};
+  RowPilot pilot{p};
+  FlightLoop loop(p, imu, range, pilot, *sink, clk, FlightLoop::Options{/*bench=*/false});
+
+  const char* env = std::getenv("DRONE_SAMPLE_LOG");
+  const std::string log_path =
+      env ? env : (std::filesystem::temp_directory_path() / "drone_full_cycle.csv").string();
+  struct Marks {
+    double armed = -1, flying = -1, disarmed_after_kill = -1;
+  } m;
+  RunStats st;
+  {
+    Logger logger(log_path);
+    volatile std::sig_atomic_t stop = 0;
+    FlightState prev = FlightState::Disarmed;
+    // Kịch bản theo thời gian: 11 s đứng yên → giữ L2+R2 1.1 s → cần trái lên 3 s → KILL → thêm 0.5 s.
+    imu.hook = [&](double t) {
+      pilot.row.arm = t >= 11.0 && t < 12.2;
+      pilot.row.ly = (t >= 13.5 && t < 16.5) ? 1.0 : 0.0;
+      pilot.row.kill = t >= 16.5;
+      if (t >= 17.0) stop = 1;
+      const FlightState s = loop.fsm().state();
+      if (s != prev) {
+        if (s == FlightState::Armed && m.armed < 0) m.armed = t;
+        if (s == FlightState::Flying && m.flying < 0) m.flying = t;
+        if (s == FlightState::Disarmed && m.flying > 0 && m.disarmed_after_kill < 0) m.disarmed_after_kill = t;
+        prev = s;
+      }
+    };
+    RunOptions o;
+    o.stop = &stop;
+    st = run_session(loop, *sink, clk, &logger, p, o);
+  }
+  EXPECT_GT(st.cycles, 3000);
+  EXPECT_EQ(st.overruns, 0);
+  EXPECT_EQ(st.log_dropped, 0u);
+  ASSERT_GT(m.armed, 0) << "không tới ARMED";
+  ASSERT_GT(m.flying, 0) << "không tới FLYING";
+  ASSERT_GT(m.disarmed_after_kill, 0) << "KILL không về DISARMED";
+  EXPECT_LE(m.armed - 12.2, 3.0) << "ARMED ≤ 3 s sau khi nhả cử chỉ (thẻ 1)";
+
+  const auto fr = parse_sent(bus->sent());
+  // Từ chu kỳ đầu: lệnh 0 + ArmingStatus DISARMED, và chỉ vậy cho tới khi ARM.
+  ASSERT_GT(fr.size(), 10u);
+  bool seen_raw = false;
+  for (const auto& f : fr) {
+    if (f.t >= 11.0) break;
+    if (f.dtid == dronecan::kEscRawCommandDtid) {
+      seen_raw = true;
+      EXPECT_TRUE(all_raw_zero(f)) << "t=" << f.t;
+    }
+    if (f.dtid == dronecan::kArmingStatusDtid) {
+      EXPECT_EQ(f.arming, dronecan::kArmingDisarmed) << "t=" << f.t;
+    }
+  }
+  EXPECT_TRUE(seen_raw);
+  const SentFrame& first = fr.front();
+  EXPECT_LT(first.t, 0.02) << "khung đầu tiên trong chu kỳ đầu";
+  // Có lệnh quay thật khi bay; sau KILL: lệnh 0 trong cùng chu kỳ.
+  bool spun = false;
+  for (const auto& f : fr) {
+    if (f.dtid == dronecan::kEscRawCommandDtid && f.t > m.flying && f.t < 16.4 && f.raw[0] > 0) spun = true;
+  }
+  EXPECT_TRUE(spun);
+  for (const auto& f : fr) {
+    if (f.dtid == dronecan::kEscRawCommandDtid && f.t > m.disarmed_after_kill + 1e-9) {
+      EXPECT_TRUE(all_raw_zero(f));
+    }
+  }
+
+  // Log: có tiêu đề + dòng, trạng thái đi đủ DISARMED → STARTING → ARMED → FLYING → DISARMED.
+  std::ifstream f(log_path);
+  std::string header, line;
+  ASSERT_TRUE(std::getline(f, header));
+  EXPECT_NE(header.find("esc_rpm1"), std::string::npos);
+  EXPECT_NE(header.find("reason"), std::string::npos);
+  long rows = 0;
+  while (std::getline(f, line)) ++rows;
+  EXPECT_EQ(rows, st.cycles);
+  if (!env) std::filesystem::remove(log_path);
+}
+

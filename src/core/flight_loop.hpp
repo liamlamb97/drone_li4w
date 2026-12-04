@@ -57,6 +57,7 @@ class FlightLoop {
 
   CycleRecord step();
   const FlightStateMachine& fsm() const { return fsm_; }
+  const AltitudeController& altitude() const { return alt_ctl_; }
 
  private:
   bool sample_valid(const ImuSample& s, double dt) const;

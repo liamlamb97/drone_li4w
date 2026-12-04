@@ -1,6 +1,13 @@
-// drone_pi: chạy trên Raspberry Pi. Bản này CHƯA có motor: không có MotorSink thật,
-// lệnh motor bị bỏ đi. Dùng để kiểm IMU và đo nhịp vòng lặp.
+// drone_pi: chạy trên Raspberry Pi.
 //
+//   drone_pi run    [--seconds S] [--fly] [--stats] [--rt] [--port DEV] [--joy DEV] [--can IF]
+//                   [--config FILE] [--pi-config FILE] [--log FILE]
+//       Chu trình bay thật: IMU + tay cầm + ToF + ESC qua CAN + FlightLoop. Mặc định là chế độ bàn
+//       (bench: không vào FLYING). --fly: in cảnh báo, đợi gõ "bay" mới cho bay. Nạp flight.conf rồi pi.conf;
+//       pi.conf BẮT BUỘC đủ khóa (thiếu → thoát mã 2, chưa mở CAN). SIGINT/SIGTERM → motor về 0 + DISARMED
+//       0.5 s rồi thoát; SIGHUP bị bỏ qua (mất ssh không giết tiến trình; chạy trong tmux).
+//   drone_pi alt    [--seconds S] [--port DEV] [--config FILE] [--pi-config FILE]
+//       IMU + ToF, không motor, không CAN: in độ cao thô / ước lượng / vz mỗi 0.2 s.
 //   drone_pi imu    [--seconds S] [--port DEV] [--config FILE]
 //       In accel/gyro (hệ FRD) 5 lần/giây. Đặt drone phẳng: accel ≈ (0, 0, -9.8).
 //   drone_pi jitter [--seconds S] [--port DEV] [--config FILE] [--log FILE] [--rt]
@@ -18,15 +25,23 @@
 #include <cstring>
 #include <ctime>
 #include <filesystem>
+#include <iostream>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
 #include "app/config.hpp"
 #include "app/logger.hpp"
+#include "app/run_session.hpp"
 #include "core/flight_loop.hpp"
 #include "hal/linux/bno055_imu.hpp"
+#include "hal/linux/can_motor_sink.hpp"
+#include "hal/linux/joystick.hpp"
 #include "hal/linux/linux_clock.hpp"
+#ifdef DRONE_WITH_VL53L8CX
+#include "hal/linux/vl53l8cx_range.hpp"
+#endif
 
 using namespace drone;
 
@@ -50,16 +65,25 @@ struct Args {
   std::string cmd;
   std::string port = "/dev/ttyAMA3";
   std::string config = "config/flight.conf";
+  std::string pi_config = "config/pi.conf";
+  std::string joy = "/dev/input/js0";
+  std::string can = "can0";
   std::string log;
   double seconds = 10;
+  bool seconds_given = false;
   bool rt = false;
+  bool fly = false;
+  bool stats = false;
 };
 
 [[noreturn]] void usage(const char* msg) {
   std::fprintf(stderr,
                "%s\n"
                "dùng: drone_pi imu    [--seconds S] [--port DEV] [--config FILE]\n"
-               "      drone_pi jitter [--seconds S] [--port DEV] [--config FILE] [--log FILE] [--rt]\n",
+               "      drone_pi jitter [--seconds S] [--port DEV] [--config FILE] [--log FILE] [--rt]\n"
+               "      drone_pi run    [--seconds S] [--fly] [--stats] [--rt] [--port DEV] [--joy DEV] [--can IF]\n"
+               "                      [--config FILE] [--pi-config FILE] [--log FILE]\n"
+               "      drone_pi alt    [--seconds S] [--port DEV] [--config FILE] [--pi-config FILE]\n",
                msg);
   std::exit(2);
 }
@@ -68,14 +92,19 @@ Args parse(int argc, char** argv) {
   if (argc < 2) usage("thiếu lệnh");
   Args a;
   a.cmd = argv[1];
-  if (a.cmd != "imu" && a.cmd != "jitter") usage(("không hiểu lệnh: " + a.cmd).c_str());
+  if (a.cmd != "imu" && a.cmd != "jitter" && a.cmd != "run" && a.cmd != "alt") usage(("không hiểu lệnh: " + a.cmd).c_str());
   for (int i = 2; i < argc; ++i) {
     const std::string k = argv[i];
     auto val = [&]() -> std::string {
       if (i + 1 >= argc) usage(("thiếu giá trị cho " + k).c_str());
       return argv[++i];
     };
-    if (k == "--seconds") a.seconds = std::stod(val());
+    if (k == "--seconds") { a.seconds = std::stod(val()); a.seconds_given = true; }
+    else if (k == "--pi-config") a.pi_config = val();
+    else if (k == "--joy") a.joy = val();
+    else if (k == "--can") a.can = val();
+    else if (k == "--fly") a.fly = true;
+    else if (k == "--stats") a.stats = true;
     else if (k == "--port") a.port = val();
     else if (k == "--config") a.config = val();
     else if (k == "--log") a.log = val();
@@ -85,11 +114,11 @@ Args parse(int argc, char** argv) {
   return a;
 }
 
-std::string default_log() {
+std::string default_log(const char* kind) {
   char buf[64];
   const std::time_t now = std::time(nullptr);
-  std::strftime(buf, sizeof buf, "logs/pi_jitter_%Y%m%d_%H%M%S.csv", std::localtime(&now));
-  return buf;
+  std::strftime(buf, sizeof buf, "_%Y%m%d_%H%M%S.csv", std::localtime(&now));
+  return std::string("logs/pi_") + kind + buf;
 }
 
 void go_realtime() {
@@ -184,7 +213,7 @@ int run_jitter(const Args& a, const Params& p) {
   DiscardMotors motors;
   LinuxClock clock;
 
-  const std::string log_path = a.log.empty() ? default_log() : a.log;
+  const std::string log_path = a.log.empty() ? default_log("jitter") : a.log;
   const auto dir = std::filesystem::path(log_path).parent_path();
   if (!dir.empty()) std::filesystem::create_directories(dir);
   auto logger = std::make_unique<Logger>(log_path);
@@ -228,6 +257,114 @@ int run_jitter(const Args& a, const Params& p) {
   return 0;
 }
 
+// Thoát mã 2 (không mở CAN, không mở IMU) khi thiếu pi.conf hoặc thiếu khóa bắt buộc (AT9).
+constexpr int kExitConfig = 2;
+
+// Nạp flight.conf rồi pi.conf. false = đã in lý do, phải thoát mã kExitConfig.
+bool load_pi_params(const Args& a, Params& p) {
+  load_config_file(p, a.config);
+  std::set<std::string> read;
+  try {
+    read = load_config_file(p, a.pi_config);
+  } catch (const std::exception& e) {
+    if (!std::filesystem::exists(a.pi_config)) {
+      std::fprintf(stderr, "lỗi: `drone_pi %s` bắt buộc có %s (không mở được)\n", a.cmd.c_str(), a.pi_config.c_str());
+      return false;
+    }
+    throw;
+  }
+  const auto missing = missing_required_keys(read);
+  if (missing.empty()) return true;
+  std::fprintf(stderr, "lỗi: %s thiếu khóa bắt buộc:", a.pi_config.c_str());
+  for (const auto& k : missing) std::fprintf(stderr, " %s", k.c_str());
+  std::fprintf(stderr, "\n");
+  return false;
+}
+
+std::unique_ptr<RangeSource> make_range(Clock& clock, const Params& p) {
+#ifdef DRONE_WITH_VL53L8CX
+  Vl53l8cxRange::Options o;
+  o.hz = static_cast<int>(p.tof_hz);
+  o.rule.min_valid = p.tof_min_valid;
+  o.rule.near_ground_m = p.tof_near_ground_m;
+  return std::make_unique<Vl53l8cxRange>(o, clock);
+#else
+  (void)clock;
+  (void)p;
+  std::fprintf(stderr, "cảnh báo: bản build này không có ToF (DRONE_WITH_VL53L8CX=OFF): không có độ cao, sẽ không ARM được\n");
+  return std::make_unique<NoRange>();
+#endif
+}
+
+int run_alt(const Args& a, const Params& p) {
+#ifndef DRONE_WITH_VL53L8CX
+  (void)a;
+  (void)p;
+  std::fprintf(stderr, "lỗi: `drone_pi alt` cần bản build có ToF (cmake -DDRONE_WITH_VL53L8CX=ON)\n");
+  return 1;
+#else
+  LinuxClock clock;
+  Bno055Imu imu(a.port, axis_map(p), 1.0 / p.loop_rate_hz);
+  auto range = make_range(clock, p);
+  NoPilot pilot;
+  DiscardMotors motors;
+  FlightLoop loop(p, imu, *range, pilot, motors, clock);
+  std::fprintf(stderr, "độ cao: ToF thô / ước lượng / vz. Ctrl-C để dừng.\n");
+  const double t0 = clock.now();
+  double next_print = t0;
+  long valid = 0, total = 0;
+  while (!g_stop && (a.seconds <= 0 || clock.now() - t0 < a.seconds)) {
+    const CycleRecord r = loop.step();
+    ++total;
+    valid += r.alt.valid;
+    if (r.t >= next_print) {
+      next_print += 0.2;
+      if (std::isfinite(r.range_m)) std::printf("thô %6.3f m", r.range_m);
+      else std::printf("thô   ---   ");
+      std::printf("   ước lượng %6.3f m %s   vz %+6.3f m/s\n", r.alt.h, r.alt.valid ? "hợp lệ " : "MẤT ĐỘ CAO", r.alt.vz);
+      std::fflush(stdout);
+    }
+  }
+  std::printf("\n%ld chu kỳ, độ cao hợp lệ %.1f %%\n", total,
+              total ? 100.0 * static_cast<double>(valid) / static_cast<double>(total) : 0.0);
+  return 0;
+#endif
+}
+
+int run_fly(const Args& a, const Params& p) {
+  if (a.rt) go_realtime();
+  if (a.fly && !confirm_fly(std::cin, std::cerr)) {
+    std::fprintf(stderr, "\nđã hủy: không gõ 'bay'\n");
+    return 1;
+  }
+  const std::string log_path = a.log.empty() ? default_log("run") : a.log;
+  const auto dir = std::filesystem::path(log_path).parent_path();
+  if (!dir.empty()) std::filesystem::create_directories(dir);
+
+  LinuxClock clock;
+  Bno055Imu imu(a.port, axis_map(p), 1.0 / p.loop_rate_hz);
+  auto range = make_range(clock, p);
+  Joystick pilot(a.joy);
+  auto motors = make_can_motor_sink(a.can, p, clock);  // hủy = shutdown(); run_session cũng gọi tường minh
+  auto logger = std::make_unique<Logger>(log_path);
+  FlightLoop loop(p, imu, *range, pilot, *motors, clock, FlightLoop::Options{/*bench=*/!a.fly});
+
+  RunOptions o;
+  o.seconds = a.seconds_given ? a.seconds : 0;
+  o.stop = &g_stop;
+  o.keep_cycle_times = a.stats;
+  std::fprintf(stderr, "chạy %s, CAN %s, log %s. Ctrl-C hoặc SIGTERM để dừng (motor về 0 + DISARMED).\n",
+               a.fly ? "ĐƯỢC PHÉP BAY (--fly)" : "chế độ bàn (không vào FLYING)", a.can.c_str(), log_path.c_str());
+  const RunStats st = run_session(loop, *motors, clock, logger.get(), p, o);
+  logger.reset();
+
+  std::printf("%ld chu kỳ, IMU lỗi %ld, chu kỳ > %.0f ms: %ld, trạng thái cuối %s, bỏ %llu bản ghi log\n", st.cycles,
+              st.imu_missing, p.overrun_s * 1e3, st.overruns, to_string(st.last_state),
+              static_cast<unsigned long long>(st.log_dropped));
+  if (a.stats) print_dist("chu kỳ", st.cycle_s);
+  return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -236,6 +373,11 @@ int main(int argc, char** argv) {
   std::signal(SIGTERM, on_signal);
   try {
     Params params;
+    if (args.cmd == "run" || args.cmd == "alt") {
+      std::signal(SIGHUP, SIG_IGN);
+      if (!load_pi_params(args, params)) return kExitConfig;
+      return args.cmd == "run" ? run_fly(args, params) : run_alt(args, params);
+    }
     load_config_file(params, args.config);
     return args.cmd == "imu" ? run_imu(args, params) : run_jitter(args, params);
   } catch (const std::exception& e) {

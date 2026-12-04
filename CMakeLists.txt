@@ -44,6 +44,7 @@ add_library(drone_app STATIC
   src/hal/fake/scripted_pilot.cpp
   src/app/config.cpp
   src/app/logger.cpp
+  src/app/run_session.cpp
 )
 target_link_libraries(drone_app PUBLIC drone_core)
 find_package(Threads REQUIRED)
@@ -84,7 +85,7 @@ endif()
 
 # Chương trình trên Pi: IMU thật, chưa có motor.
 add_executable(drone_pi src/app/main_pi.cpp)
-target_link_libraries(drone_pi PRIVATE drone_app)
+target_link_libraries(drone_pi PRIVATE drone_app drone_can)
 if(DRONE_WITH_VL53L8CX)
   target_link_libraries(drone_pi PRIVATE drone_tof)
 endif()
@@ -127,6 +128,7 @@ if(DRONE_TESTS)
     tests/unit/test_esc_monitor.cpp
     tests/unit/test_can_motor_sink.cpp
     tests/unit/test_logger.cpp
+    tests/unit/test_run_session.cpp
   )
   target_link_libraries(unit_tests PRIVATE drone_app drone_bench drone_can_testing GTest::gtest_main)
   target_compile_definitions(unit_tests PRIVATE DRONE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
@@ -156,4 +158,14 @@ if(DRONE_TESTS)
   add_test(NAME AT1_lint_can_gate_catches_violation
            COMMAND ${CMAKE_SOURCE_DIR}/tests/lint_can_gate.sh ${CMAKE_SOURCE_DIR}/tests/compile_fail/lint_bad)
   set_tests_properties(AT1_lint_can_gate_catches_violation PROPERTIES WILL_FAIL TRUE)
+
+  # AT9: `drone_pi run` / `alt` thiếu khóa pi.conf → thoát mã 2, chưa đụng phần cứng (kịch bản shell, không mở CAN).
+  add_test(NAME AT9_pi_run_needs_conf
+           COMMAND ${CMAKE_SOURCE_DIR}/tests/at9_pi_run_needs_conf.sh $<TARGET_FILE:drone_pi> ${CMAKE_SOURCE_DIR})
+
+  # TC8: log mẫu của chu trình đầy đủ (FakeEscBus) → tools/plot_log.py ra PNG. 77 = bỏ qua khi thiếu matplotlib.
+  add_test(NAME TC8_plot_log_smoke
+           COMMAND ${CMAKE_SOURCE_DIR}/tests/plot_log_smoke.sh $<TARGET_FILE:unit_tests> ${CMAKE_SOURCE_DIR}
+                   ${CMAKE_BINARY_DIR}/tc8_plot_smoke)
+  set_tests_properties(TC8_plot_log_smoke PROPERTIES SKIP_RETURN_CODE 77)
 endif()

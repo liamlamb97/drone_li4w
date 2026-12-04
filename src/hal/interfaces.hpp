@@ -36,6 +36,8 @@ class MotorSink {
   // Tóm tắt 4 ESC cho FSM. Thuần ảo: sim / bản giả trả EscSummary::healthy() tường minh (không "mở khi lỗi").
   virtual EscSummary status() = 0;
   virtual EscDetails detail() const { return {}; }  // chỉ cho log
+  // Thoát bình thường: đưa motor về 0 + DISARMED rồi mới đóng (AT7). Chặn tới esc_shutdown_s. Idempotent.
+  virtual void shutdown() {}
 };
 
 class Clock {
