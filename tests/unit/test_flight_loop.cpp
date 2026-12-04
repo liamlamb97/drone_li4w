@@ -1,6 +1,9 @@
 #include <gtest/gtest.h>
 
+#include <cmath>
+#include <cstring>
 #include <deque>
+#include <string>
 
 #include "core/flight_loop.hpp"
 #include "hal/fake/scripted_pilot.hpp"
@@ -20,13 +23,15 @@ struct FakeImu : ImuSource {
   FakeClock& clock;
   bool drop = false;
   Vec3 gyro_bias;
+  double stall_s = 0;  // một lần: chu kỳ kế tiếp chậm thêm chừng này
   explicit FakeImu(FakeClock& c) : clock(c) {}
   std::optional<ImuSample> wait_sample(double timeout_s) override {
     if (drop) {
       clock.t += timeout_s;  // chờ hết timeout
       return std::nullopt;
     }
-    clock.t += 0.005;
+    clock.t += 0.005 + stall_s;
+    stall_s = 0;
     return ImuSample{clock.t, gyro_bias, {0, 0, -kGravity}};
   }
 };
@@ -55,8 +60,15 @@ struct FakePilot : PilotInput {
 
 struct FakeMotors : MotorSink {
   MotorThrust last{};
-  void write(const SafeCommand& cmd) override { last = cmd.thrust(); }
-  EscSummary status() override { return EscSummary::healthy(); }
+  bool armed_sent = false;
+  EscSummary esc = EscSummary::healthy();
+  EscDetails details{};
+  void write(const SafeCommand& cmd) override {
+    last = cmd.thrust();
+    armed_sent = cmd.armed();
+  }
+  EscSummary status() override { return esc; }
+  EscDetails detail() const override { return details; }
 };
 
 class Loop : public ::testing::Test {
@@ -67,8 +79,15 @@ class Loop : public ::testing::Test {
   FakeRange range{clock, p};
   FakePilot pilot{p};
   FakeMotors motors;
-  FlightLoop loop{p, imu, range, pilot, motors, clock};
+  FlightLoop loop{p, imu, range, pilot, motors, clock, FlightLoop::Options{/*bench=*/false}};
 
+  void arm_gesture_and_wait_armed() {
+    run(2.1);  // gyro chuẩn
+    pilot.row.arm = true;
+    run(1.1);
+    pilot.row.arm = false;
+    run(0.05);
+  }
   CycleRecord run(double seconds) {
     CycleRecord r;
     const double end = clock.t + seconds;
@@ -76,6 +95,15 @@ class Loop : public ::testing::Test {
     return r;
   }
 };
+
+std::string reason_of(const CycleRecord& r) { return std::string(r.reason.data()); }
+
+class TC1_Loop : public Loop {};
+class TC3_Loop : public Loop {};
+class TC8_Loop : public Loop {};
+class AT2_Loop : public Loop {};
+class AT5_Loop : public Loop {};
+class AT6_Loop : public Loop {};
 
 bool all_zero(const MotorThrust& t) {
   for (double v : t) if (v != 0.0) return false;
@@ -162,4 +190,130 @@ TEST_F(Loop, RangeLossInFlightLandsBlind) {
   EXPECT_EQ(r.state, FlightState::Landing);
   EXPECT_TRUE(loop.fsm().landing_blind());
   EXPECT_FALSE(all_zero(motors.last));  // vẫn giữ thăng bằng, hạ hở vòng
+}
+
+// ---- M4: ESC, STARTING, bench, loop_stall, NaN, ghi nhận cho log ----
+
+TEST_F(TC1_Loop, LoopRunsBeforeTofReady) {
+  range.drop = true;  // ToF chưa nạp xong
+  run(11.0);          // gyro đã chuẩn
+  pilot.row.arm = true;
+  const CycleRecord r = run(1.5);
+  EXPECT_EQ(r.state, FlightState::Disarmed);
+  EXPECT_TRUE(all_zero(motors.last));
+  EXPECT_FALSE(motors.armed_sent);
+  EXPECT_TRUE(r.gyro_calibrated) << "vòng vẫn chạy và chuẩn gyro khi chưa có ToF";
+  EXPECT_NE(reason_of(r).find("高度"), std::string::npos) << reason_of(r);
+  range.drop = false;
+  pilot.row.arm = false;
+  run(0.05);
+  pilot.row.arm = true;
+  run(1.1);
+  EXPECT_NE(loop.fsm().state(), FlightState::Disarmed) << loop.fsm().reason();
+}
+
+TEST_F(TC1_Loop, GyroCalibratedWithin10s) {
+  imu.gyro_bias = {0.01, 0.02, -0.01};
+  EXPECT_TRUE(run(10.0).gyro_calibrated);
+}
+
+TEST_F(TC3_Loop, StartingIdlesThenArmedWhenEscSpinning) {
+  motors.esc.spinning = false;
+  run(2.1);
+  pilot.row.arm = true;
+  run(1.1);
+  pilot.row.arm = false;
+  CycleRecord r = run(1.0);
+  EXPECT_EQ(r.state, FlightState::Starting);
+  EXPECT_TRUE(motors.armed_sent);
+  for (double v : motors.last) EXPECT_EQ(v, p.idle_thrust);
+  motors.esc.spinning = true;
+  r = run(0.02);
+  EXPECT_EQ(r.state, FlightState::Armed);
+}
+
+TEST_F(TC8_Loop, RecordCarriesEscDetailReasonAndArmedFlag) {
+  motors.details[2] = {757, 1860, 9, 11.9, 0, 0.01};
+  motors.esc.battery_v = 11;
+  arm_gesture_and_wait_armed();
+  const CycleRecord r = run(0.005);
+  EXPECT_EQ(r.esc.battery_v, 11);
+  EXPECT_EQ(r.esc_detail[2].rpm, 1860);
+  EXPECT_EQ(r.esc_detail[2].cmd, 757);
+  EXPECT_TRUE(r.armed_sent);
+  EXPECT_FALSE(reason_of(r).empty());
+  EXPECT_TRUE(std::isnan(r.range_m) || r.range_m >= 0) << "range_m là NaN khi chu kỳ này không có mẫu ToF";
+}
+
+TEST_F(AT2_Loop, KillZeroThrustSameCycle) {
+  arm_gesture_and_wait_armed();
+  pilot.row.ly = 1.0;
+  run(0.5);
+  ASSERT_EQ(loop.fsm().state(), FlightState::Flying);
+  pilot.row.kill = true;
+  const CycleRecord r = run(0.005);
+  EXPECT_EQ(r.state, FlightState::Disarmed);
+  EXPECT_TRUE(all_zero(motors.last));
+  EXPECT_FALSE(motors.armed_sent);
+  EXPECT_FALSE(r.armed_sent);
+}
+
+TEST_F(AT5_Loop, EscFailureOnGroundFaults) {
+  arm_gesture_and_wait_armed();
+  motors.esc.ready = false;
+  std::strncpy(motors.esc.why.data(), "M3 (node 67) mất esc.Status", motors.esc.why.size() - 1);
+  CycleRecord r = run(0.01);
+  EXPECT_EQ(r.state, FlightState::Fault);
+  EXPECT_TRUE(all_zero(motors.last));
+  EXPECT_NE(reason_of(r).find("M3 (node 67)"), std::string::npos) << reason_of(r);
+}
+
+TEST_F(AT5_Loop, EscStallInFlightLandsKeepingBalance) {
+  arm_gesture_and_wait_armed();
+  pilot.row.ly = 1.0;
+  run(0.5);
+  pilot.row.ly = 0.0;
+  ASSERT_EQ(loop.fsm().state(), FlightState::Flying);
+  motors.esc.stalled = true;
+  const CycleRecord r = run(0.05);
+  EXPECT_EQ(r.state, FlightState::Landing);
+  EXPECT_EQ(loop.fsm().landing_cause(), LandingCause::Esc);
+  EXPECT_FALSE(all_zero(motors.last)) << "hạ cánh, không tắt motor trên không";
+}
+
+TEST_F(AT6_Loop, LoopStallFaults) {
+  arm_gesture_and_wait_armed();
+  imu.stall_s = 0.1;  // một chu kỳ dài 0.1 s >= loop_stall_s
+  const CycleRecord r = run(0.02);
+  EXPECT_EQ(r.state, FlightState::Fault);
+  EXPECT_TRUE(all_zero(motors.last));
+}
+
+TEST_F(AT6_Loop, NonFiniteCommandFaultsNextCycle) {
+  arm_gesture_and_wait_armed();
+  pilot.row.ly = 1.0;
+  run(0.5);
+  ASSERT_EQ(loop.fsm().state(), FlightState::Flying);
+  p.hover_thrust_guess = NAN;  // bộ điều khiển độ cao ra NaN
+  CycleRecord r = run(0.005);
+  EXPECT_TRUE(all_zero(motors.last)) << "SafetyGate cắt cả 4 motor ngay chu kỳ có NaN";
+  r = run(0.01);
+  EXPECT_EQ(r.state, FlightState::Fault);
+}
+
+TEST(AT9_Loop, DefaultOptionsForbidFlying) {
+  Params p;
+  FakeClock clock;
+  FakeImu imu(clock);
+  FakeRange range(clock, p);
+  FakePilot pilot(p);
+  FakeMotors motors;
+  FlightLoop loop(p, imu, range, pilot, motors, clock);  // Options mặc định = bench
+  for (double t = 0; t < 2.1; t += 0.005) loop.step();
+  pilot.row.arm = true;
+  for (double t = 0; t < 1.1; t += 0.005) loop.step();
+  pilot.row.arm = false;
+  pilot.row.ly = 1.0;
+  for (double t = 0; t < 1.0; t += 0.005) loop.step();
+  EXPECT_EQ(loop.fsm().state(), FlightState::Armed) << loop.fsm().reason();
 }

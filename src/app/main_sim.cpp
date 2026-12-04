@@ -107,7 +107,8 @@ int main(int argc, char** argv) {
     if (!log_dir.empty()) std::filesystem::create_directories(log_dir);
     auto logger = std::make_unique<Logger>(args.log);
 
-    FlightLoop loop(params, world, world, *pilot, world, world);
+    // Sim: không phải bàn thử, cho phép FLYING (Options.bench mặc định là true).
+    FlightLoop loop(params, world, world, *pilot, world, world, FlightLoop::Options{/*bench=*/false});
     const double t0 = world.now();
     const double end = scenario ? t0 + scenario->end_time()
                                 : (args.duration > 0 ? t0 + args.duration : 1e18);

@@ -1,13 +1,25 @@
 #include "core/flight_loop.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace drone {
 
+namespace {
+// Chép chuỗi vào mảng cố định, cắt ở ranh giới ký tự UTF-8 (không cắt giữa ký tự).
+void copy_utf8(const std::string& src, std::array<char, 96>& dst) {
+  std::size_t n = std::min(src.size(), dst.size() - 1);
+  while (n > 0 && n < src.size() && (static_cast<unsigned char>(src[n]) & 0xC0) == 0x80) --n;
+  std::memcpy(dst.data(), src.data(), n);
+  dst[n] = '\0';
+}
+}  // namespace
+
 FlightLoop::FlightLoop(const Params& p, ImuSource& imu, RangeSource& range, PilotInput& pilot,
-                       MotorSink& motors, Clock& clock)
+                       MotorSink& motors, Clock& clock, Options options)
     : p_(p), imu_(imu), range_(range), pilot_(pilot), motors_(motors), clock_(clock), estimator_(p),
-      gyro_cal_(p), alt_est_(p), alt_ctl_(p), mapper_(p), fsm_(p), att_ctl_(p), rate_ctl_(p), gate_(p), hover_est_(p.hover_thrust_guess) {}
+      gyro_cal_(p), alt_est_(p), alt_ctl_(p), mapper_(p), fsm_(p, options), att_ctl_(p), rate_ctl_(p), gate_(p), hover_est_(p.hover_thrust_guess) {}
 
 bool FlightLoop::sample_valid(const ImuSample& s, double dt) const {
   if (!s.gyro.finite() || !s.accel.finite() || !std::isfinite(s.t)) return false;
@@ -66,13 +78,32 @@ CycleRecord FlightLoop::step() {
   if (const auto range = range_.poll()) {
     alt_est_.correct(*range, est.q);
     r.range_new = true;
+    r.range_m = range->range_m;
   }
   r.alt = alt_est_.estimate(r.t);
   r.pilot = mapper_.update(pilot_.poll());
   r.gyro_calibrated = gyro_cal_.ready();
-  FsmInput in{r.t, r.pilot, r.att, r.imu_fault, r.loop_fault, r.gyro_calibrated, r.alt};
+  r.esc = motors_.status();
+  r.esc_detail = motors_.detail();
+  FsmInput in;
+  in.t = r.t;
+  in.pilot = r.pilot;
+  in.attitude = r.att;
+  in.imu_fault = r.imu_fault;
+  in.loop_fault = r.loop_fault;
+  in.gyro_calibrated = r.gyro_calibrated;
+  in.alt = r.alt;
+  in.esc = r.esc;
+  in.cycle_s = r.cycle_s;
+  in.cmd_fault = cmd_fault_;
   const FlightState state = fsm_.update(in);
   r.state = state;
+  r.batt_low_warn = fsm_.battery_low();
+  if (fsm_.reason() != reason_cache_) {  // chỉ sao chép khi đổi (không cấp phát mỗi chu kỳ)
+    reason_cache_ = fsm_.reason();
+    copy_utf8(reason_cache_, reason_text_);
+  }
+  r.reason = reason_text_;
   if (state != prev_state_) {
     rate_ctl_.reset();
     if (state == FlightState::Flying) {
@@ -118,6 +149,8 @@ CycleRecord FlightLoop::step() {
   // 5. Cổng an toàn → motor.
   const SafeCommand cmd = gate_.apply(state, requested);
   motors_.write(cmd);
+  cmd_fault_ = cmd.non_finite();
+  r.armed_sent = cmd.armed();
   r.thrust = cmd.thrust();
   return r;
 }

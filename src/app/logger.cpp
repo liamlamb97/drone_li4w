@@ -52,8 +52,27 @@ const char* Logger::header() {
          "range_new,alt_valid,alt,vz,h_sp,vz_sp,"
          "link_ok,climb,roll_sp,pitch_sp,yaw_rate_sp,arm_combo,kill,"
          "rate_sp_x,rate_sp_y,rate_sp_z,u_x,u_y,u_z,collective,m0,m1,m2,m3,cycle_s,"
-         "true_roll,true_pitch,true_yaw,true_alt\n";
+         "true_roll,true_pitch,true_yaw,true_alt,"
+         // Cột thêm Ở CUỐI (Drone/architecture-flight.md §2.10): cột cũ không đổi vị trí.
+         "range_m,"
+         "esc_cmd1,esc_cmd2,esc_cmd3,esc_cmd4,esc_rpm1,esc_rpm2,esc_rpm3,esc_rpm4,"
+         "esc_pct1,esc_pct2,esc_pct3,esc_pct4,esc_v1,esc_v2,esc_v3,esc_v4,"
+         "esc_err1,esc_err2,esc_err3,esc_err4,esc_age1,esc_age2,esc_age3,esc_age4,"
+         "batt_v,batt_low_warn,esc_ready,esc_spinning,esc_stalled,armed_sent,reason\n";
 }
+
+namespace {
+// Trường CSV: đặt trong nháy kép, nháy kép nhân đôi, xuống dòng đổi thành dấu cách.
+void put_csv_text(std::FILE* f, const char* s) {
+  std::fputc('"', f);
+  for (; *s; ++s) {
+    if (*s == '"') std::fputs("\"\"", f);
+    else if (*s == '\n' || *s == '\r') std::fputc(' ', f);
+    else std::fputc(*s, f);
+  }
+  std::fputc('"', f);
+}
+}  // namespace
 
 void Logger::write_row(std::FILE* f, const LogRow& r) {
   const CycleRecord& c = r.c;
@@ -63,7 +82,7 @@ void Logger::write_row(std::FILE* f, const LogRow& r) {
                "%d,%d,%.4f,%.4f,%.4f,%.4f,"
                "%d,%.4f,%.5f,%.5f,%.5f,%d,%d,"
                "%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.4f,%.4f,%.4f,%.4f,%.4f,%.5f,"
-               "%.5f,%.5f,%.5f,%.4f\n",
+               "%.5f,%.5f,%.5f,%.4f,",
                c.t, to_string(c.state), c.imu_ok, c.imu_fault, c.loop_fault,
                c.imu.gyro.x, c.imu.gyro.y, c.imu.gyro.z, c.imu.accel.x, c.imu.accel.y, c.imu.accel.z,
                c.att.roll, c.att.pitch, c.att.yaw,
@@ -73,6 +92,19 @@ void Logger::write_row(std::FILE* f, const LogRow& r) {
                c.rate_sp.x, c.rate_sp.y, c.rate_sp.z, c.u.x, c.u.y, c.u.z, c.collective,
                c.thrust[0], c.thrust[1], c.thrust[2], c.thrust[3], c.cycle_s,
                r.truth.att.roll, r.truth.att.pitch, r.truth.att.yaw, r.truth.alt);
+  if (std::isfinite(c.range_m)) std::fprintf(f, "%.4f,", c.range_m);
+  else std::fputc(',', f);
+  const EscDetails& e = c.esc_detail;
+  for (const EscDetail& d : e) std::fprintf(f, "%d,", d.cmd);
+  for (const EscDetail& d : e) std::fprintf(f, "%d,", d.rpm);
+  for (const EscDetail& d : e) std::fprintf(f, "%d,", d.pct);
+  for (const EscDetail& d : e) std::fprintf(f, "%.2f,", d.v);
+  for (const EscDetail& d : e) std::fprintf(f, "%u,", static_cast<unsigned>(d.err));
+  for (const EscDetail& d : e) std::fprintf(f, "%.3f,", d.age_s);
+  std::fprintf(f, "%.1f,%d,%d,%d,%d,%d,", c.esc.battery_v, c.batt_low_warn, c.esc.ready, c.esc.spinning,
+               c.esc.stalled, c.armed_sent);
+  put_csv_text(f, c.reason.data());
+  std::fputc('\n', f);
 }
 
 }  // namespace drone

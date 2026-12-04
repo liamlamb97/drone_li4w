@@ -126,6 +126,7 @@ if(DRONE_TESTS)
     tests/unit/test_tof_zones.cpp
     tests/unit/test_esc_monitor.cpp
     tests/unit/test_can_motor_sink.cpp
+    tests/unit/test_logger.cpp
   )
   target_link_libraries(unit_tests PRIVATE drone_app drone_bench drone_can_testing GTest::gtest_main)
   target_compile_definitions(unit_tests PRIVATE DRONE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")

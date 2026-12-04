@@ -2,6 +2,10 @@
 // Một chu kỳ điều khiển theo sơ đồ mục 2 trong
 // docs/design/controller_architecture.html.
 
+#include <array>
+#include <cmath>
+#include <string>
+
 #include "core/altitude_controller.hpp"
 #include "core/altitude_estimator.hpp"
 #include "core/attitude_controller.hpp"
@@ -36,12 +40,20 @@ struct CycleRecord {
   double collective = 0;      // ga tổng đưa vào mixer
   MotorThrust thrust{};       // sau SafetyGate
   double cycle_s = 0;         // thời gian từ chu kỳ trước
+  double range_m = NAN;       // m, mẫu ToF thô của chu kỳ này (NaN = không có mẫu)
+  EscSummary esc;             // MotorSink::status() của chu kỳ này
+  EscDetails esc_detail{};    // MotorSink::detail(), chỉ để ghi log
+  bool armed_sent = false;    // SafeCommand::armed() đã gửi xuống sink
+  bool batt_low_warn = false; // FSM đang đếm pin thấp
+  std::array<char, 96> reason{};  // FlightStateMachine::reason(), cắt ở ranh giới ký tự UTF-8
 };
 
 class FlightLoop {
  public:
+  using Options = FlightStateMachine::Options;  // bench: mặc định bật, sim đặt false tường minh
+
   FlightLoop(const Params& p, ImuSource& imu, RangeSource& range, PilotInput& pilot, MotorSink& motors,
-             Clock& clock);
+             Clock& clock, Options options = {});
 
   CycleRecord step();
   const FlightStateMachine& fsm() const { return fsm_; }
@@ -75,6 +87,9 @@ class FlightLoop {
   double hover_est_;  // ga hover lọc 1 s, chỉ dùng khi hạ hở vòng
   MotorThrust last_requested_{};
   FlightState prev_state_ = FlightState::Disarmed;
+  bool cmd_fault_ = false;  // SafeCommand::non_finite() của chu kỳ trước
+  std::string reason_cache_;
+  std::array<char, 96> reason_text_{};
 };
 
 }  // namespace drone

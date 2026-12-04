@@ -1,5 +1,9 @@
 #include <gtest/gtest.h>
 
+#include <cstring>
+#include <set>
+#include <string>
+
 #include "core/flight_state_machine.hpp"
 
 using namespace drone;
@@ -7,18 +11,22 @@ using namespace drone;
 namespace {
 
 // Chạy FSM theo nhịp 5 ms, giữ nguyên đầu vào trong `seconds`.
-class Fsm : public ::testing::Test {
- protected:
+struct Rig {
   Params p;
-  FlightStateMachine fsm{p};
+  FlightStateMachine fsm;
   FsmInput in;
-  Fsm() {
+  explicit Rig(bool bench = false) : fsm(p, FlightStateMachine::Options{bench}) {
     in.pilot.link_ok = true;
     in.alt = {0.0, 0.0, true};  // trên sàn, có ToF
+    in.esc = EscSummary::healthy();
   }
   void stick(double climb) {
     in.pilot.climb = climb;
     in.pilot.climb_active = climb != 0.0;
+  }
+  static void set_why(EscSummary& e, const char* text) {
+    e.why.fill('\0');
+    std::strncpy(e.why.data(), text, e.why.size() - 1);
   }
 
   FlightState run(double seconds) {
@@ -29,6 +37,7 @@ class Fsm : public ::testing::Test {
     }
     return fsm.state();
   }
+  // Giữ cử chỉ, thả, và (ESC khỏe) chờ STARTING → ARMED.
   void arm() {
     in.pilot.arm_combo = true;
     run(1.1);
@@ -38,12 +47,33 @@ class Fsm : public ::testing::Test {
   }
   void take_off() {
     arm();
+    if (::testing::Test::HasFatalFailure()) return;
     stick(0.8);
     ASSERT_EQ(run(0.01), FlightState::Flying);
     in.alt = {1.0, 0.0, true};  // đã lên tới 1 m
     stick(0.0);
   }
+  // ESC chưa quay: ARM dừng ở STARTING.
+  void start() {
+    in.esc.spinning = false;
+    in.pilot.arm_combo = true;
+    run(1.1);
+    in.pilot.arm_combo = false;
+    run(0.01);
+    ASSERT_EQ(fsm.state(), FlightState::Starting) << fsm.reason();
+  }
 };
+
+class Fsm : public ::testing::Test, public Rig {};
+class TC2_Arm : public Fsm {};
+class TC3_Starting : public Fsm {};
+class TC6_Landing : public Fsm {};
+class AT2_Kill : public Fsm {};
+class AT3_Link : public Fsm {};
+class AT5_Esc : public Fsm {};
+class AT6_Fault : public Fsm {};
+class AT8_Battery : public Fsm {};
+class AT9_Bench : public Fsm {};
 
 }  // namespace
 
@@ -123,14 +153,15 @@ TEST_F(Fsm, LinkLossLandsUntilTouchdown) {
   EXPECT_EQ(fsm.reason(), "降落完成");
 }
 
-TEST_F(Fsm, LandingHasDeadline) {
+TEST_F(Fsm, LandingDeadlineIsTrackedButDoesNotDisarm) {
   take_off();  // ở 1 m: hạn = 1 / 0.5 + 3 = 5 s
   in.pilot.link_ok = false;
   run(0.52);
   ASSERT_EQ(fsm.state(), FlightState::Landing);
   EXPECT_EQ(run(4.9), FlightState::Landing);  // độ cao "kẹt" ở 1 m
-  EXPECT_EQ(run(0.2), FlightState::Disarmed);
-  EXPECT_EQ(fsm.reason(), "降落逾時");
+  EXPECT_FALSE(fsm.landing_expired());
+  EXPECT_EQ(run(0.2), FlightState::Landing);  // §16.3: hết hạn không DISARM
+  EXPECT_TRUE(fsm.landing_expired());
 }
 
 TEST_F(Fsm, AltitudeLossLandsBlind) {
@@ -140,7 +171,7 @@ TEST_F(Fsm, AltitudeLossLandsBlind) {
   EXPECT_EQ(fsm.reason(), "高度訊號遺失");
   EXPECT_TRUE(fsm.landing_blind());
   EXPECT_EQ(run(4.9), FlightState::Landing);
-  EXPECT_EQ(run(0.2), FlightState::Disarmed);
+  EXPECT_EQ(run(0.2), FlightState::Landing);  // hết hạn mà chưa chạm đất: không tắt motor trên không
 }
 
 TEST_F(Fsm, StickDownOnGroundLandsThenAutoDisarms) {
@@ -169,7 +200,8 @@ TEST_F(Fsm, PilotCanTakeBackDuringLanding) {
   in.pilot.link_ok = true;
   EXPECT_EQ(run(0.1), FlightState::Landing);  // có sóng lại nhưng chưa gạt cần
   stick(0.3);
-  EXPECT_EQ(run(0.01), FlightState::Flying);
+  EXPECT_EQ(run(0.01), FlightState::Landing);  // F1: tay cầm phải có lại liên tục link_regain_s
+  EXPECT_EQ(run(p.link_regain_s), FlightState::Flying);
 }
 
 TEST_F(Fsm, ImuFaultWhileFlying) {
@@ -206,4 +238,443 @@ TEST_F(Fsm, AutoDisarmCountsFromArmNotFromBoot) {
   EXPECT_EQ(run(4.5), FlightState::Armed);
   EXPECT_EQ(run(1.0), FlightState::Disarmed);
   EXPECT_EQ(fsm.reason(), "自動上鎖");
+}
+
+// ---- TC2: điều kiện ARM, mỗi lần thiếu đúng một điều kiện ----
+
+TEST_F(TC2_Arm, RefusedWhenLinkLost) {
+  in.pilot.link_ok = false;
+  in.pilot.arm_combo = true;
+  EXPECT_EQ(run(1.5), FlightState::Disarmed);
+}
+
+TEST_F(TC2_Arm, RefusedWhenLoopFault) {
+  in.loop_fault = true;
+  in.pilot.arm_combo = true;
+  EXPECT_EQ(run(1.5), FlightState::Disarmed);
+}
+
+TEST_F(TC2_Arm, RefusedWhenEscNotReady) {
+  in.esc.ready = false;
+  set_why(in.esc, "M2 (node 66) mất esc.Status");
+  in.pilot.arm_combo = true;
+  EXPECT_EQ(run(1.5), FlightState::Disarmed);
+  EXPECT_NE(fsm.reason().find("M2 (node 66) mất esc.Status"), std::string::npos) << fsm.reason();
+}
+
+TEST_F(TC2_Arm, RefusedWhenBatteryBelow11V) {
+  in.esc.battery_v = p.arm_battery_min_v - 1.0;
+  in.pilot.arm_combo = true;
+  EXPECT_EQ(run(1.5), FlightState::Disarmed);
+  EXPECT_NE(fsm.reason().find("pin"), std::string::npos) << fsm.reason();
+}
+
+TEST_F(TC2_Arm, GoesToStartingNextCycleAfterGesture) {
+  in.esc.spinning = false;
+  in.pilot.arm_combo = true;
+  EXPECT_EQ(run(0.9), FlightState::Disarmed);
+  EXPECT_EQ(run(0.11), FlightState::Starting) << fsm.reason();
+}
+
+// Thiếu đúng một điều kiện → vẫn DISARMED, lý do khác nhau cho từng điều kiện.
+TEST_F(TC2_Arm, ReasonNamesEachMissingCondition) {
+  struct Case { const char* name; void (*break_it)(Rig&); };
+  const Case cases[] = {
+      {"link", [](Rig& r) { r.in.pilot.link_ok = false; }},
+      {"stick", [](Rig& r) { r.stick(0.3); }},
+      {"tilt", [](Rig& r) { r.in.attitude.roll = deg2rad(20); }},
+      {"imu", [](Rig& r) { r.in.imu_fault = true; }},
+      {"loop", [](Rig& r) { r.in.loop_fault = true; }},
+      {"gyro", [](Rig& r) { r.in.gyro_calibrated = false; }},
+      {"alt", [](Rig& r) { r.in.alt.valid = false; }},
+      {"esc", [](Rig& r) { r.in.esc.ready = false; }},
+      {"battery", [](Rig& r) { r.in.esc.battery_v = 10; }},
+  };
+  std::set<std::string> reasons;
+  for (const Case& c : cases) {
+    Rig r;
+    c.break_it(r);
+    r.in.pilot.arm_combo = true;
+    EXPECT_EQ(r.run(1.5), FlightState::Disarmed) << c.name;
+    EXPECT_FALSE(r.fsm.reason().empty()) << c.name;
+    EXPECT_TRUE(reasons.insert(r.fsm.reason()).second) << c.name << " trùng lý do: " << r.fsm.reason();
+    // Bỏ lỗi, thả rồi giữ lại cử chỉ: ARM được (không có điều kiện thứ hai bị kẹt).
+    r.in = Rig().in;
+    r.in.t = 10;
+    r.run(0.01);  // thả cử chỉ cũ
+    r.in.pilot.arm_combo = true;
+    r.run(1.1);
+    EXPECT_NE(r.fsm.state(), FlightState::Disarmed) << c.name << ": " << r.fsm.reason();
+  }
+}
+
+// ---- TC3: STARTING ----
+
+TEST_F(TC3_Starting, ArmedWhenSpinning) {
+  start();
+  EXPECT_EQ(run(1.0), FlightState::Starting);
+  in.esc.spinning = true;
+  EXPECT_EQ(run(0.01), FlightState::Armed) << fsm.reason();
+}
+
+TEST_F(TC3_Starting, FaultAfter3sNamesEsc) {
+  in.esc.spinning = false;
+  set_why(in.esc, "M1 (node 69) ga 0% lệch lệnh");
+  in.pilot.arm_combo = true;
+  run(1.1);
+  in.pilot.arm_combo = false;
+  ASSERT_EQ(fsm.state(), FlightState::Starting);  // vào STARTING ~0.1 s trước đây
+  EXPECT_EQ(run(p.esc_start_timeout_s - 0.2), FlightState::Starting);
+  EXPECT_EQ(run(0.2), FlightState::Fault);
+  EXPECT_NE(fsm.reason().find("M1 (node 69)"), std::string::npos) << fsm.reason();
+}
+
+TEST_F(TC3_Starting, FaultWhenEscNotReady) {
+  start();
+  in.esc.ready = false;
+  EXPECT_EQ(run(0.01), FlightState::Fault);
+}
+
+TEST_F(TC3_Starting, FaultOnImuLoopOrTilt) {
+  for (int k = 0; k < 3; ++k) {
+    Rig r;
+    r.in.esc.spinning = false;
+    r.in.pilot.arm_combo = true;
+    r.run(1.1);
+    r.in.pilot.arm_combo = false;
+    ASSERT_EQ(r.fsm.state(), FlightState::Starting);
+    if (k == 0) r.in.imu_fault = true;
+    if (k == 1) r.in.loop_fault = true;
+    if (k == 2) r.in.attitude.roll = deg2rad(65);
+    EXPECT_EQ(r.run(0.2), FlightState::Fault) << k;
+  }
+}
+
+TEST_F(TC3_Starting, DisarmedOnKillGestureOrLinkLoss) {
+  start();
+  in.pilot.kill = true;
+  EXPECT_EQ(run(0.01), FlightState::Disarmed);
+  in.pilot.kill = false;
+  run(0.1);
+
+  start();
+  in.pilot.arm_combo = true;  // cử chỉ lần hai
+  EXPECT_EQ(run(1.1), FlightState::Disarmed);
+  in.pilot.arm_combo = false;
+  run(0.1);
+
+  start();
+  in.pilot.link_ok = false;
+  EXPECT_EQ(run(p.pilot_timeout_s - 0.1), FlightState::Starting);
+  EXPECT_EQ(run(0.2), FlightState::Disarmed);
+}
+
+TEST_F(TC3_Starting, ImuFaultOrStallDuringStartingFaults) {
+  start();
+  in.cycle_s = p.loop_stall_s;
+  EXPECT_EQ(run(0.01), FlightState::Fault);
+}
+
+// ---- TC4: ARMED ----
+
+TEST_F(TC3_Starting, EscProblemOrStallWhileArmedFaults) {
+  arm();
+  in.esc.stalled = true;
+  EXPECT_EQ(run(0.01), FlightState::Fault);
+}
+
+// ---- TC6: hạ cánh (FSM) ----
+
+TEST_F(TC6_Landing, LandedGoesArmedThenAutoDisarm5s) {
+  take_off();
+  stick(-0.5);
+  in.alt = {0.05, 0.0, true};
+  EXPECT_EQ(run(p.land_time_s - 0.1), FlightState::Flying);
+  EXPECT_EQ(run(0.2), FlightState::Armed);
+  stick(0.0);
+  EXPECT_EQ(run(p.auto_disarm_s - 0.2), FlightState::Armed);
+  EXPECT_EQ(run(0.4), FlightState::Disarmed);
+}
+
+TEST_F(TC6_Landing, GestureDisarmsWhenArmed) {
+  arm();
+  in.pilot.arm_combo = true;
+  run(0.1);
+  in.pilot.arm_combo = false;
+  run(0.1);
+  in.pilot.arm_combo = true;
+  EXPECT_EQ(run(1.1), FlightState::Disarmed);
+}
+
+TEST_F(TC6_Landing, DeadlineDoesNotCutMotorsInAir) {
+  take_off();
+  in.pilot.link_ok = false;
+  run(0.6);
+  ASSERT_EQ(fsm.state(), FlightState::Landing);
+  EXPECT_EQ(run(30.0), FlightState::Landing);  // gấp nhiều lần hạn (5 s), vẫn ở trên không
+  EXPECT_TRUE(fsm.landing_expired());
+  in.alt = {0.05, 0.0, true};  // chạm đất: DISARM theo nhận chạm
+  EXPECT_EQ(run(p.land_time_s + 0.1), FlightState::Disarmed);
+}
+
+TEST_F(TC6_Landing, CauseEscBatteryCannotBeOverridden) {
+  for (int k = 0; k < 2; ++k) {
+    Rig r;
+    r.take_off();
+    if (k == 0) r.in.esc.ready = false;
+    if (k == 1) r.in.esc.battery_v = r.p.battery_land_v;
+    r.run(r.p.battery_land_s + 0.1);
+    ASSERT_EQ(r.fsm.state(), FlightState::Landing) << k;
+    EXPECT_EQ(r.fsm.landing_cause(), k == 0 ? LandingCause::Esc : LandingCause::Battery);
+    r.in.esc = EscSummary::healthy();  // nguyên nhân hết
+    r.stick(0.8);
+    EXPECT_EQ(r.run(2.0), FlightState::Landing) << "cause " << k << " không cho lấy lại";
+  }
+}
+
+TEST_F(TC6_Landing, DeadlineNotExtended) {
+  take_off();  // 1 m: hạn = 5 s
+  in.pilot.link_ok = false;
+  run(0.6);
+  ASSERT_EQ(fsm.state(), FlightState::Landing);
+  in.alt = {3.0, 0.0, true};  // độ cao ước lượng nhảy lên: hạn không dài thêm
+  in.esc.ready = false;       // đổi nguyên nhân cũng không đẩy lùi hạn
+  run(5.0);
+  EXPECT_TRUE(fsm.landing_expired());
+}
+
+TEST_F(TC6_Landing, LinkBackAllowsRetake) {
+  take_off();
+  in.pilot.link_ok = false;
+  run(0.6);
+  ASSERT_EQ(fsm.state(), FlightState::Landing);
+  ASSERT_EQ(fsm.landing_cause(), LandingCause::LinkLost);
+  in.pilot.link_ok = true;
+  stick(0.3);
+  EXPECT_EQ(run(p.link_regain_s - 0.1), FlightState::Landing);
+  EXPECT_EQ(run(0.2), FlightState::Flying);
+}
+
+TEST_F(TC6_Landing, AltBackAllowsRetakeAfterValidFor0p5s) {
+  take_off();
+  in.alt.valid = false;
+  run(0.01);
+  ASSERT_EQ(fsm.state(), FlightState::Landing);
+  ASSERT_EQ(fsm.landing_cause(), LandingCause::AltLost);
+  in.alt = {1.0, 0.0, true};
+  stick(0.3);
+  EXPECT_EQ(run(p.retake_alt_valid_s - 0.1), FlightState::Landing);
+  EXPECT_EQ(run(0.2), FlightState::Flying);
+}
+
+// ---- AT2: KILL ở mọi trạng thái đạt được ở M4 (ALT_MANUAL / BLIND_LANDING: M7) ----
+
+TEST_F(AT2_Kill, FromEveryState) {
+  const FlightState reachable[] = {FlightState::Disarmed, FlightState::Starting, FlightState::Armed,
+                                   FlightState::Flying, FlightState::Landing, FlightState::Fault};
+  for (FlightState target : reachable) {
+    Rig r;
+    switch (target) {
+      case FlightState::Starting: r.start(); break;
+      case FlightState::Armed: r.arm(); break;
+      case FlightState::Flying: r.take_off(); break;
+      case FlightState::Landing: r.take_off(); r.in.pilot.link_ok = false; r.run(0.6); r.in.pilot.link_ok = true; break;
+      case FlightState::Fault: r.take_off(); r.in.imu_fault = true; r.run(0.01); break;
+      default: break;
+    }
+    ASSERT_EQ(r.fsm.state(), target) << to_string(target);
+    r.in.pilot.kill = true;
+    EXPECT_EQ(r.run(0.005), FlightState::Disarmed) << to_string(target);
+    EXPECT_EQ(r.fsm.reason(), "KILL") << to_string(target);
+  }
+}
+
+// ---- AT3: mất tay cầm ----
+
+TEST_F(AT3_Link, LinkLostOnGroundDisarms) {
+  arm();
+  in.pilot.link_ok = false;
+  EXPECT_EQ(run(p.pilot_timeout_s - 0.1), FlightState::Armed);
+  EXPECT_EQ(run(0.2), FlightState::Disarmed);
+}
+
+TEST_F(AT3_Link, LinkLostInFlightLands) {
+  take_off();
+  in.pilot.link_ok = false;
+  EXPECT_EQ(run(p.pilot_timeout_s - 0.1), FlightState::Flying);
+  EXPECT_EQ(run(0.2), FlightState::Landing);
+  EXPECT_EQ(fsm.landing_cause(), LandingCause::LinkLost);
+}
+
+TEST_F(AT3_Link, LinkBackAllowsRetake) {
+  take_off();
+  in.pilot.link_ok = false;
+  run(0.6);
+  in.pilot.link_ok = true;
+  stick(0.5);
+  EXPECT_EQ(run(p.link_regain_s + 0.1), FlightState::Flying);
+}
+
+// ---- AT5: ESC ----
+
+TEST_F(AT5_Esc, EscProblemOnGroundFaults) {
+  arm();
+  in.esc.ready = false;
+  set_why(in.esc, "M3 (node 67) mất esc.Status");
+  EXPECT_EQ(run(0.01), FlightState::Fault);
+  EXPECT_NE(fsm.reason().find("M3 (node 67)"), std::string::npos) << fsm.reason();
+}
+
+TEST_F(AT5_Esc, StalledMotorOnGroundFaults) {
+  arm();
+  in.esc.stalled = true;
+  EXPECT_EQ(run(0.01), FlightState::Fault);
+}
+
+TEST_F(AT5_Esc, EscProblemInFlightLandsAndNamesEsc) {
+  take_off();
+  in.esc.ready = false;
+  set_why(in.esc, "M3 (node 67) mất esc.Status");
+  EXPECT_EQ(run(0.01), FlightState::Landing);
+  EXPECT_NE(fsm.reason().find("M3 (node 67)"), std::string::npos) << fsm.reason();
+  EXPECT_EQ(fsm.landing_cause(), LandingCause::Esc);
+}
+
+TEST_F(AT5_Esc, StalledMotorInFlightLands) {
+  take_off();
+  in.esc.stalled = true;
+  EXPECT_EQ(run(0.01), FlightState::Landing);
+  EXPECT_EQ(fsm.landing_cause(), LandingCause::Esc);
+}
+
+TEST_F(AT5_Esc, EscFailureDuringLinkLossLandingUpgradesCause) {
+  take_off();
+  in.pilot.link_ok = false;
+  run(0.6);
+  ASSERT_EQ(fsm.landing_cause(), LandingCause::LinkLost);
+  in.esc.stalled = true;
+  run(0.01);
+  EXPECT_EQ(fsm.state(), FlightState::Landing);
+  EXPECT_EQ(fsm.landing_cause(), LandingCause::Esc);
+}
+
+TEST_F(AT5_Esc, DefaultEscSummaryIsNotHealthy) {
+  FsmInput blank;  // không ai điền esc: không được coi là khỏe
+  EXPECT_FALSE(blank.esc.ready);
+}
+
+// ---- AT6: lỗi IMU / vòng / NaN ----
+
+TEST_F(AT6_Fault, ImuFaultWhileFlying) {
+  take_off();
+  in.imu_fault = true;
+  EXPECT_EQ(run(0.005), FlightState::Fault);
+}
+
+TEST_F(AT6_Fault, LoopFaultWhileArmed) {
+  arm();
+  in.loop_fault = true;
+  EXPECT_EQ(run(0.005), FlightState::Fault);
+}
+
+TEST_F(AT6_Fault, LoopStallFaultsWhenMotorsRunning) {
+  take_off();
+  in.cycle_s = p.loop_stall_s - 0.001;
+  EXPECT_EQ(run(0.01), FlightState::Flying);
+  in.cycle_s = p.loop_stall_s;
+  EXPECT_EQ(run(0.005), FlightState::Fault);
+}
+
+TEST_F(AT6_Fault, LoopStallIgnoredWhenMotorsOff) {
+  in.cycle_s = 1.0;
+  EXPECT_EQ(run(0.1), FlightState::Disarmed);
+}
+
+TEST_F(AT6_Fault, NonFiniteCommandFaultsFromEveryMotorsOnState) {
+  take_off();
+  in.cmd_fault = true;
+  EXPECT_EQ(run(0.005), FlightState::Fault);
+  Rig r;
+  r.arm();
+  r.in.cmd_fault = true;
+  EXPECT_EQ(r.run(0.005), FlightState::Fault);
+  Rig q;
+  q.take_off();
+  q.in.pilot.link_ok = false;
+  q.run(0.6);
+  ASSERT_EQ(q.fsm.state(), FlightState::Landing);
+  q.in.cmd_fault = true;
+  EXPECT_EQ(q.run(0.005), FlightState::Fault);
+}
+
+TEST_F(AT6_Fault, TiltFaultNeedsDuration) {
+  take_off();
+  in.attitude.roll = deg2rad(65);
+  EXPECT_EQ(run(0.05), FlightState::Flying);
+  EXPECT_EQ(run(0.1), FlightState::Fault);
+}
+
+// ---- AT8: pin (ESC báo phần nguyên: floor(V thật)) ----
+
+TEST_F(AT8_Battery, ArmRefusedBelow11V) {
+  in.esc.battery_v = 10;  // V thật ∈ [10, 11)
+  in.pilot.arm_combo = true;
+  EXPECT_EQ(run(1.5), FlightState::Disarmed);
+  in.pilot.arm_combo = false;
+  run(0.01);
+  in.esc.battery_v = 11;  // V thật ≥ 11.0
+  in.pilot.arm_combo = true;
+  EXPECT_NE(run(1.2), FlightState::Disarmed) << fsm.reason();
+}
+
+TEST_F(AT8_Battery, BatteryLowLandsAfter2s) {
+  take_off();
+  in.esc.battery_v = 9;  // V thật < 10.0
+  EXPECT_EQ(run(p.battery_land_s - 0.1), FlightState::Flying);
+  EXPECT_TRUE(fsm.battery_low());
+  EXPECT_EQ(run(0.2), FlightState::Landing);
+  EXPECT_EQ(fsm.landing_cause(), LandingCause::Battery);
+  EXPECT_NE(fsm.reason().find("pin"), std::string::npos) << fsm.reason();
+}
+
+TEST_F(AT8_Battery, BoundaryNine_Ten_Eleven) {
+  for (double v : {9.0, 10.0, 11.0}) {
+    Rig r;
+    r.take_off();
+    r.in.esc.battery_v = v;
+    const FlightState expect = v <= r.p.battery_land_v ? FlightState::Landing : FlightState::Flying;
+    EXPECT_EQ(r.run(r.p.battery_land_s + 0.2), expect) << "V = " << v;
+  }
+}
+
+TEST_F(AT8_Battery, DipShorterThan2sResets) {
+  take_off();
+  in.esc.battery_v = 9;
+  run(1.5);
+  in.esc.battery_v = 10;
+  run(0.1);
+  EXPECT_FALSE(fsm.battery_low());
+  in.esc.battery_v = 9;
+  EXPECT_EQ(run(1.5), FlightState::Flying);
+}
+
+// ---- AT9: bench_mode ----
+
+TEST_F(AT9_Bench, BenchModeForbidsFlying) {
+  Rig r(/*bench=*/true);
+  r.arm();
+  r.stick(0.9);
+  EXPECT_EQ(r.run(2.0), FlightState::Armed);
+}
+
+TEST_F(AT9_Bench, BenchModeStillWalksStartingToArmedToDisarmed) {
+  Rig r(true);
+  r.start();
+  r.in.esc.spinning = true;
+  EXPECT_EQ(r.run(0.01), FlightState::Armed);
+  EXPECT_EQ(r.run(r.p.auto_disarm_s + 0.1), FlightState::Disarmed);
+}
+
+TEST_F(AT9_Bench, DefaultOptionsAreBench) {
+  EXPECT_TRUE(FlightStateMachine::Options{}.bench);
 }

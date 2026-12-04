@@ -44,7 +44,7 @@ class Log:
         self.rows = []
         with open(path) as f:
             for r in csv.DictReader(f):
-                self.rows.append({k: (v if k == "state" else float(v)) for k, v in r.items()})
+                self.rows.append({k: (v if k in ("state", "reason") else (float(v) if v != "" else float("nan"))) for k, v in r.items()})
         t0 = self.rows[0]["t"] - 0.005
         for r in self.rows:
             r["rel"] = r["t"] - t0  # thời gian theo kịch bản
