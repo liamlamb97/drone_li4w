@@ -2,8 +2,10 @@
 
 #include <cstring>
 #include <set>
+#include <string>
 
 #include "fake_esc_bus.hpp"
+#include "core/flight_state_machine.hpp"
 #include "hal_can/esc_monitor.hpp"
 
 using namespace drone;
@@ -135,6 +137,70 @@ TEST_F(TC3_Monitor, WhyNamesWhichEsc) {
   EXPECT_FALSE(m.ready);
   EXPECT_TRUE(contains(m, "M4 (node 68)")) << m.why.data();
   EXPECT_LT(std::strlen(m.why.data()), m.why.size() - 1) << "lý do bị cắt";
+}
+
+// M3 dao động ra/vào dải ±esc_spin_band mỗi 0.1 s: không bao giờ ổn định esc_spin_stable_s.
+// Lý do phải luôn nêu M3, kể cả khi mẫu cuối đang nằm trong dải.
+TEST_F(TC3_Monitor, OscillatingEscNamedEveryTick) {
+  spin_all(757);
+  for (int k = 0; k < 35; ++k) {
+    u[2].rpm_ratio = k % 2 ? 1.3 : 1.0;
+    for (int j = 0; j < 10; ++j) {
+      run(0.01);
+      if (t < p.esc_spin_settle_s + p.esc_spin_stable_s) continue;
+      const EscSummary s = mon.summary(t);
+      EXPECT_FALSE(s.spinning);
+      EXPECT_TRUE(contains(s, "M3 (node 67)")) << "t=" << t << " lý do: '" << s.why.data() << "'";
+    }
+  }
+}
+
+// TC3 qua FSM: STARTING quá hạn vì M3 dao động → FAULT có tên ESC, ở mọi pha dao động.
+TEST(TC3_StartTimeout, FaultNamesOscillatingEsc) {
+  for (int off = 0; off < 80; off += 5) {
+    Params p;
+    EscMonitor mon(p);
+    FlightStateMachine fsm(p, {false, false});
+    FsmInput in;
+    in.pilot.link_ok = true;
+    in.alt = {0, 0, true};
+    in.f_bias_age_s = 0;
+    in.vib_sigma = 0.1;
+    double t = 0;
+    int step = 0;
+    std::array<int, 4> cmd{0, 0, 0, 0};
+    auto tick = [&] {
+      t += 0.005;
+      ++step;
+      in.t = t;
+      in.esc = mon.summary(t);
+      const bool armed = motors_on(fsm.update(in));
+      cmd.fill(armed ? 757 : 0);
+      mon.on_command(cmd, armed, t);
+      if (step % 2 == 0) {
+        for (int i = 0; i < 4; ++i) {
+          dronecan::EscStatus st;
+          st.voltage = 12.4f;
+          st.esc_index = static_cast<uint8_t>(i);
+          const double ratio = i == 2 && armed && ((step + off) / 40) % 2 ? 1.3 : 1.0;  // chu kỳ 0.4 s
+          st.rpm = static_cast<int32_t>(dronecan::raw_cmd_to_rpm(cmd[static_cast<std::size_t>(i)]) * ratio);
+          st.power_rating_pct = static_cast<uint8_t>(dronecan::expected_power_pct(cmd[static_cast<std::size_t>(i)]));
+          mon.on_transfer(esc_status_transfer(static_cast<uint8_t>(p.esc_nodes[static_cast<std::size_t>(i)]), st), t);
+        }
+      }
+      if (step % 200 == 1)
+        for (int i = 0; i < 4; ++i)
+          mon.on_transfer(node_status_transfer(static_cast<uint8_t>(p.esc_nodes[static_cast<std::size_t>(i)])), t);
+    };
+    for (int k = 0; k < 600; ++k) tick();  // 3 s có điện, hết esc_err_grace_s
+    in.pilot.arm_combo = true;
+    for (int k = 0; k < 220; ++k) tick();
+    in.pilot.arm_combo = false;
+    ASSERT_EQ(fsm.state(), FlightState::Starting) << "off=" << off << " " << fsm.reason();
+    for (int n = 0; n < 1000 && fsm.state() == FlightState::Starting; ++n) tick();
+    EXPECT_EQ(fsm.state(), FlightState::Fault) << "off=" << off;
+    EXPECT_NE(fsm.reason().find("M3 (node 67)"), std::string::npos) << "off=" << off << " lý do: " << fsm.reason();
+  }
 }
 
 TEST_F(AT5_Monitor, StatusMissing0p2s) {

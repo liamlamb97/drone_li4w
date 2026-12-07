@@ -139,6 +139,13 @@ EscSummary EscMonitor::summary(double t) const {
       if (!s.pct_ok) { put_why(out, "M%d (node %d) ga %% lệch lệnh", i + 1, node_of(i)); break; }
       if (!s.rpm_ok) { put_why(out, "M%d (node %d) rpm lệch lệnh", i + 1, node_of(i)); break; }
     }
+    // Mẫu cuối trong dải nhưng chưa giữ được esc_spin_stable_s (dao động ra/vào dải): vẫn nêu tên.
+    for (int i = 0; i < 4 && out.why[0] == '\0'; ++i) {
+      const Slot& s = slot_[static_cast<std::size_t>(i)];
+      if (s.spin_since == kNever || t - s.spin_since < p_.esc_spin_settle_s) continue;
+      if (s.stable_since == kNever || t - s.stable_since < p_.esc_spin_stable_s)
+        put_why(out, "M%d (node %d) rpm/ga dao động", i + 1, node_of(i));
+    }
   }
   return out;
 }

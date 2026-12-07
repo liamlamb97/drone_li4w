@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstring>
 
+#include "core/mixer.hpp"
 #include "core/motor_rpm.hpp"
 #include <csignal>
 #include <cstdlib>
@@ -80,6 +81,7 @@ class AT7_Sink : public SinkBase {};
 class AT7_FakeEsc : public SinkBase {};
 class RB2_Can : public SinkBase {};
 class AT1_Sink : public SinkBase {};
+class RB5_Map : public SinkBase {};
 
 double elapsed_s(std::chrono::steady_clock::time_point a) {
   return std::chrono::duration<double>(std::chrono::steady_clock::now() - a).count();
@@ -262,6 +264,34 @@ TEST_F(RB2_Can, ArmingStatusAndRawCommandEveryCycle) {
     if (f.dtid == dronecan::kEscRawCommandDtid) { EXPECT_EQ(f.raw, (std::array<int, 4>{expect, expect, expect, expect})); }
     if (f.dtid == dronecan::kArmingStatusDtid) { EXPECT_EQ(f.arming, kArmingFullyArmed); }
   }
+}
+
+// RB5: esc_index i = motor M(i+1) của mixer = ô i của RawCommand. M1 trước-phải CCW, M2 sau-trái CCW,
+// M3 trước-trái CW, M4 sau-phải CW: yaw+ tăng M1/M2, roll+ tăng bên trái M2/M3, pitch+ tăng phía trước M1/M3.
+TEST_F(RB5_Map, EscIndexEqualsMixerMotorAndSpinDirection) {
+  const Mixer mixer;
+  struct Case { const char* name; Vec3 u; std::array<bool, 4> high; } cases[] = {
+      {"yaw+ (motor CCW)", {0, 0, 0.1}, {true, true, false, false}},
+      {"roll+ (bên trái)", {0.1, 0, 0}, {false, true, true, false}},
+      {"pitch+ (phía trước)", {0, 0.1, 0}, {true, false, true, false}},
+  };
+  for (const auto& c : cases) {
+    const std::size_t from = bus->sent().size();
+    clk.t += 0.005;
+    sink->write(gate.apply(FlightState::Flying, mixer.mix(0.5, c.u, p.idle_thrust)));
+    std::array<int, 4> raw{};
+    for (const auto& f : frames(from))
+      if (f.dtid == dronecan::kEscRawCommandDtid) raw = f.raw;
+    const EscDetails d = sink->detail();
+    for (std::size_t i = 0; i < 4; ++i) {
+      EXPECT_EQ(d[i].cmd, raw[i]) << c.name << ": esc_index " << i << " nhận ô " << i << " của RawCommand";
+      for (std::size_t j = 0; j < 4; ++j)
+        if (c.high[i] && !c.high[j]) {
+          EXPECT_GT(raw[i], raw[j]) << c.name << ": M" << i + 1 << " > M" << j + 1;
+        }
+    }
+  }
+  for (std::size_t i = 0; i < 4; ++i) EXPECT_EQ(bus->esc(static_cast<int>(i)).node, p.esc_nodes[i]) << "M" << i + 1;
 }
 
 TEST_F(AT1_Sink, OnlySafeCommandReachesBus) {

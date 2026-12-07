@@ -110,7 +110,7 @@ CycleRecord FlightLoop::step() {
   in.touchdown = touchdown_;
   const FlightState state = fsm_.update(in);
   r.state = state;
-  r.batt_low_warn = fsm_.battery_low();
+  r.batt_low_warn = r.esc.battery_v <= p_.battery_warn_v;
   if (fsm_.reason() != reason_cache_) {  // chỉ sao chép khi đổi (không cấp phát mỗi chu kỳ)
     reason_cache_ = fsm_.reason();
     copy_utf8(reason_cache_, reason_text_);
@@ -227,11 +227,10 @@ CycleRecord FlightLoop::step() {
     r.rate_sp = att_ctl_.update(r.att, roll_sp, pitch_sp, yaw_rate_sp);
     r.u = rate_ctl_.update(r.rate_sp, est.rates, dt, /*integrate=*/true);
     requested = mixer_.mix(r.collective, r.u, p_.idle_thrust);
-    last_requested_ = requested;
   } else if (flying) {
-    // Lỡ một mẫu IMU khi đang bay: giữ lệnh chu kỳ trước. Nếu kéo dài quá
+    // Lỡ một mẫu IMU khi đang bay: giữ lệnh đã gửi chu kỳ trước. Nếu kéo dài quá
     // imu_timeout_s thì FSM đã chuyển FAULT ở trên.
-    requested = last_requested_;
+    requested = last_sent_;
   }
   c_prev_ = flying ? r.collective : (motors_on(state) ? p_.idle_thrust : 0.0);
   if (!flying && r.imu_ok) fallback_.hover().track(c_prev_, -accel_c.z, dt);  // bộ lọc chạy sẵn trước khi cất cánh
@@ -244,6 +243,7 @@ CycleRecord FlightLoop::step() {
   // 5. Cổng an toàn → motor.
   const SafeCommand cmd = gate_.apply(state, requested);
   motors_.write(cmd);
+  last_sent_ = cmd.thrust();  // trên đất = 0 / không tải: lệnh giữ lại chỉ đến từ lần bay này
   cmd_fault_ = cmd.non_finite();
   r.armed_sent = cmd.armed();
   r.thrust = cmd.thrust();

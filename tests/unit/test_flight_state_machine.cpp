@@ -704,6 +704,18 @@ TEST_F(TC2_Arm, HoverNotMeasured) {
 
 // ---- TC4: cổng rung ARMED → FLYING (§18.3, §19.7) ----
 
+TEST_F(TC4_Armed, TakeoffNeedsStickAndAlt) {
+  arm();
+  run(p.vib_measure_s);
+  stick(p.takeoff_stick);  // đúng 0.5: chưa đủ (cần > 0.5)
+  EXPECT_EQ(run(0.2), FlightState::Armed);
+  in.alt.valid = false;  // cần đủ nhưng không có độ cao
+  stick(0.8);
+  EXPECT_EQ(run(0.2), FlightState::Armed);
+  in.alt.valid = true;
+  EXPECT_EQ(run(0.01), FlightState::Flying);
+}
+
 TEST_F(TC4_Armed, RefusesFlyBeforeVibMeasured) {
   arm();
   stick(0.8);

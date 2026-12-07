@@ -25,8 +25,14 @@ struct FakeImu : ImuSource {
   Vec3 gyro_bias;
   double f_extra = 0;  // lực riêng đo thừa theo trục z thân (bias gia tốc kế), m/s²
   double stall_s = 0;  // một lần: chu kỳ kế tiếp chậm thêm chừng này
+  double miss_once_s = 0;  // một lần: lỡ một mẫu, chờ chừng này (< imu_timeout_s) rồi trả rỗng
   explicit FakeImu(FakeClock& c) : clock(c) {}
   std::optional<ImuSample> wait_sample(double timeout_s) override {
+    if (miss_once_s > 0) {
+      clock.t += miss_once_s;
+      miss_once_s = 0;
+      return std::nullopt;
+    }
     if (drop) {
       clock.t += timeout_s;  // chờ hết timeout
       return std::nullopt;
@@ -330,6 +336,58 @@ TEST_F(AT6_Loop, NonFiniteCommandFaultsNextCycle) {
   EXPECT_TRUE(all_zero(motors.last)) << "SafetyGate cắt cả 4 motor ngay chu kỳ có NaN";
   r = run(0.01);
   EXPECT_EQ(r.state, FlightState::Fault);
+}
+
+// Lỡ một mẫu IMU ở chu kỳ cất cánh của lần bay thứ hai: lệnh giữ lại phải là lệnh vừa gửi
+// (ga không tải lúc ARMED), không phải ga của lần bay trước KILL.
+TEST_F(AT6_Loop, ImuMissHoldsOnlyCurrentFlightCommand) {
+  arm_gesture_and_wait_armed();
+  run(p.vib_measure_s);
+  pilot.row.ly = 1.0;
+  run(0.5);
+  ASSERT_EQ(loop.fsm().state(), FlightState::Flying);
+  ASSERT_GT(motors.last[0], p.idle_thrust + 0.1) << "lần bay 1 phải có ga lớn để phân biệt";
+  pilot.row.kill = true;
+  run(0.01);
+  pilot.row.kill = false;
+  pilot.row.ly = 0.0;
+  run(0.05);
+  ASSERT_EQ(loop.fsm().state(), FlightState::Disarmed);
+
+  arm_gesture_and_wait_armed();
+  run(p.vib_measure_s);
+  ASSERT_EQ(loop.fsm().state(), FlightState::Armed);
+  pilot.row.ly = 1.0;
+  imu.miss_once_s = 0.010;  // < imu_timeout_s: chưa FAULT
+  const CycleRecord r = loop.step();
+  ASSERT_FALSE(r.imu_ok);
+  ASSERT_EQ(r.state, FlightState::Flying);
+  for (int i = 0; i < kMotors; ++i) EXPECT_DOUBLE_EQ(motors.last[static_cast<std::size_t>(i)], p.idle_thrust) << "M" << i + 1;
+}
+
+class AT8_Loop : public Loop {};
+
+// Goal §7: cảnh báo trong log khi pin ≤ 10 V (vôn nguyên ESC), riêng với mức LANDING ≤ 9 V liên tục 2 s.
+TEST_F(AT8_Loop, LowWarnAt10V) {
+  arm_gesture_and_wait_armed();
+  run(p.vib_measure_s);
+  pilot.row.ly = 1.0;
+  run(0.5);
+  pilot.row.ly = 0.0;
+  ASSERT_EQ(loop.fsm().state(), FlightState::Flying);
+  motors.esc.battery_v = 11;
+  EXPECT_FALSE(run(0.05).batt_low_warn) << "11 V: chưa cảnh báo";
+  motors.esc.battery_v = 10;
+  CycleRecord r = run(3.0);
+  EXPECT_TRUE(r.batt_low_warn) << "10 V: cảnh báo";
+  EXPECT_EQ(r.state, FlightState::Flying) << "10 V: chỉ cảnh báo, không hạ cánh";
+  motors.esc.battery_v = 9;
+  r = run(1.0);
+  EXPECT_TRUE(r.batt_low_warn);
+  EXPECT_EQ(r.state, FlightState::Flying) << "9 V chưa đủ 2 s";
+  r = run(1.1);
+  EXPECT_EQ(r.state, FlightState::Landing) << "9 V liên tục 2 s: LANDING (không đổi)";
+  EXPECT_TRUE(r.batt_low_warn);
 }
 
 TEST(AT9_Loop, DefaultOptionsForbidFlying) {

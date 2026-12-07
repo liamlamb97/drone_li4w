@@ -45,7 +45,7 @@ struct CycleRecord {
   EscSummary esc;             // MotorSink::status() của chu kỳ này
   EscDetails esc_detail{};    // MotorSink::detail(), chỉ để ghi log
   bool armed_sent = false;    // SafeCommand::armed() đã gửi xuống sink
-  bool batt_low_warn = false; // FSM đang đếm pin thấp
+  bool batt_low_warn = false; // pin ≤ battery_warn_v (chỉ cảnh báo trong log)
   std::array<char, 96> reason{};  // FlightStateMachine::reason(), cắt ở ranh giới ký tự UTF-8
   // Dự phòng mất ToF (TẠM, §15.8)
   double hover_ref = NAN;     // ga hover đang dùng (HoverRef khi có ToF, LPF dự phòng khi mất)
@@ -104,7 +104,7 @@ class FlightLoop {
   double f_bias_t_ = -1;      // lúc đo f_bias gần nhất
   Lpf vib_lpf_;
   RunningStats vib_;          // σ_f ở ARMED (§18.3)
-  MotorThrust last_requested_{};
+  MotorThrust last_sent_{};  // lệnh SafetyGate đã gửi chu kỳ trước
   FlightState prev_state_ = FlightState::Disarmed;
   bool cmd_fault_ = false;  // SafeCommand::non_finite() của chu kỳ trước
   std::string reason_cache_;

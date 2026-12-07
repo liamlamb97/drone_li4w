@@ -112,6 +112,7 @@ struct Params {
   double arm_battery_min_v = 11;    // [chon] từ chối ARM dưới mức này
   double battery_land_v = 9;        // [chon] V nguyên: "<= 9" nghĩa là V thật < 10.0
   double battery_land_s = 2;        // [chon] liên tục chừng này = LANDING
+  double battery_warn_v = 10;       // [chon] V nguyên: "<= 10" = cảnh báo trong log (batt_low_warn)
   double esc_start_timeout_s = 3;   // [chon] STARTING quá hạn = FAULT
   double esc_status_timeout_s = 0.2;      // [chon] esc.Status im lặng
   double esc_nodestatus_timeout_s = 3;    // [chon] NodeStatus im lặng
@@ -231,7 +232,7 @@ struct Params {
         {"landing_descent_m_s", &landing_descent_m_s}, {"landing_margin_s", &landing_margin_s},
         {"motor_rpm_max", &motor_rpm_max}, {"motor_rpm_min", &motor_rpm_min},
         {"arm_battery_min_v", &arm_battery_min_v}, {"battery_land_v", &battery_land_v},
-        {"battery_land_s", &battery_land_s}, {"esc_start_timeout_s", &esc_start_timeout_s},
+        {"battery_land_s", &battery_land_s}, {"battery_warn_v", &battery_warn_v}, {"esc_start_timeout_s", &esc_start_timeout_s},
         {"esc_status_timeout_s", &esc_status_timeout_s},
         {"esc_nodestatus_timeout_s", &esc_nodestatus_timeout_s}, {"esc_stall_s", &esc_stall_s},
         {"esc_err_grace_s", &esc_err_grace_s}, {"esc_pct_tol", &esc_pct_tol},

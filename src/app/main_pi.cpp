@@ -206,7 +206,6 @@ int run_imu(const Args& a, const Params& p) {
 }
 
 int run_jitter(const Args& a, const Params& p) {
-  if (a.rt) go_realtime();
   Bno055Imu imu(a.port, axis_map(p), 1.0 / p.loop_rate_hz);
   NoRange range;
   NoPilot pilot;
@@ -217,6 +216,7 @@ int run_jitter(const Args& a, const Params& p) {
   const auto dir = std::filesystem::path(log_path).parent_path();
   if (!dir.empty()) std::filesystem::create_directories(dir);
   auto logger = std::make_unique<Logger>(log_path);
+  if (a.rt) go_realtime();  // sau khi tạo thread log: thread đó giữ SCHED_OTHER (F16)
 
   FlightLoop loop(p, imu, range, pilot, motors, clock);
   const std::size_t cap = static_cast<std::size_t>(a.seconds * p.loop_rate_hz) + 100;
@@ -332,7 +332,6 @@ int run_alt(const Args& a, const Params& p) {
 }
 
 int run_fly(const Args& a, const Params& p) {
-  if (a.rt) go_realtime();
   if (a.fly && !confirm_fly(std::cin, std::cerr)) {
     std::fprintf(stderr, "\nđã hủy: không gõ 'bay'\n");
     return 1;
@@ -347,6 +346,9 @@ int run_fly(const Args& a, const Params& p) {
   Joystick pilot(a.joy);
   auto motors = make_can_motor_sink(a.can, p, clock);  // hủy = shutdown(); run_session cũng gọi tường minh
   auto logger = std::make_unique<Logger>(log_path);
+  // Sau khi tạo thread ToF và thread log: sched_setscheduler chỉ đổi thread gọi, thread tạo sau mới
+  // thừa kế SCHED_FIFO; hai thread kia giữ SCHED_OTHER (F16).
+  if (a.rt) go_realtime();
   FlightLoop loop(p, imu, *range, pilot, *motors, clock, FlightLoop::Options{/*bench=*/!a.fly, /*hover_known_required=*/true});
 
   RunOptions o;
