@@ -34,8 +34,9 @@ TEST(Config, ShippedFileLoads) {
 }
 
 // ---- M1 chu trình bay thật ----
+#include <cctype>
+#include <cstring>
 #include <fstream>
-#include <regex>
 #include <sstream>
 
 namespace {
@@ -111,21 +112,43 @@ TEST(RB3_Conf, PiConfOffset0p012AndTof30Hz) {
   EXPECT_NEAR(p.att_kp, sim.att_kp * 0.6, 1e-12);
 }
 
+// Dòng khai báo trường `double|int tên =` (cùng ý với ^\s*(double|int)\s+(\w+)\s*=). Không dùng std::regex:
+// libstdc++ 13 báo -Wmaybe-uninitialized giả trong regex khi biên dịch với sanitizer + -Werror.
+static bool parse_field(const std::string& line, std::string* name) {
+  const size_t i = line.find_first_not_of(" \t");
+  if (i == std::string::npos) return false;
+  for (const char* type : {"double", "int"}) {
+    const size_t n = std::strlen(type);
+    if (line.compare(i, n, type) != 0) continue;
+    size_t j = i + n;
+    if (j >= line.size() || !std::isspace(static_cast<unsigned char>(line[j]))) continue;
+    j = line.find_first_not_of(" \t", j);
+    if (j == std::string::npos) continue;
+    size_t k = j;
+    while (k < line.size() && (std::isalnum(static_cast<unsigned char>(line[k])) || line[k] == '_')) ++k;
+    if (k == j) continue;
+    const size_t eq = line.find_first_not_of(" \t", k);
+    if (eq == std::string::npos || line[eq] != '=') continue;
+    *name = line.substr(j, k - j);
+    return true;
+  }
+  return false;
+}
+
 TEST(RB7_Labels, EveryParamFieldHasOriginLabel) {
   const std::string text = slurp(DRONE_SOURCE_DIR "/src/core/params.hpp");
-  const std::regex field(R"(^\s*(double|int)\s+(\w+)\s*=)");
   std::istringstream in(text);
   std::string line;
   std::vector<std::string> comment_block;  // các dòng chú thích liền kề phía trên
   int n_fields = 0;
   std::vector<std::string> bad;
   while (std::getline(in, line)) {
-    std::smatch m;
-    if (std::regex_search(line, m, field)) {
+    std::string field_name;
+    if (parse_field(line, &field_name)) {
       ++n_fields;
       bool ok = has_label(line);
       for (const auto& c : comment_block) ok = ok || has_label(c);
-      if (!ok) bad.push_back(m[2]);
+      if (!ok) bad.push_back(field_name);
       comment_block.clear();
     } else if (line.find_first_not_of(" \t") != std::string::npos &&
                line.compare(line.find_first_not_of(" \t"), 2, "//") == 0) {

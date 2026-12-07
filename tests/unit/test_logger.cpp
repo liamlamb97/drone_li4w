@@ -4,6 +4,8 @@
 
 #include <cmath>
 #include <cstring>
+#include <unistd.h>
+
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -50,7 +52,9 @@ void set_reason(CycleRecord& c, const char* text) {
 
 // Ghi các dòng bằng Logger thật rồi đọc lại (hủy Logger = xả hết).
 std::vector<std::string> write_rows(const std::vector<LogRow>& rows) {
-  const auto path = std::filesystem::temp_directory_path() / "drone_test_logger.csv";
+  // ctest -j chạy mỗi test một tiến trình: tên file phải riêng theo tiến trình.
+  const auto path = std::filesystem::temp_directory_path() /
+                    ("drone_test_logger_" + std::to_string(::getpid()) + ".csv");
   {
     Logger lg(path.string());
     for (const LogRow& r : rows) EXPECT_TRUE(lg.push(r));

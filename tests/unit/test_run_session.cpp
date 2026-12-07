@@ -48,16 +48,19 @@ class AT7_Run : public Rig {};
 // AT7 nửa sau: thoát bình thường (tín hiệu dừng) → 0 + DISARMED suốt esc_shutdown_s, kể cả khi đang bay.
 TEST_F(AT7_Run, NormalExitSendsZeroAndDisarmedForShutdownWindow) {
   volatile std::sig_atomic_t stop = 0;
+  // Đo riêng đoạn shutdown: từ lần gọi IMU cuối (vòng lặp mô phỏng chạy nhanh hơn thời gian thật,
+  // tốn CPU thay đổi theo tải / ASan) tới khi run_session trả về.
+  auto t_last_cycle = std::chrono::steady_clock::now();
   imu.hook = [&](double t) {
+    t_last_cycle = std::chrono::steady_clock::now();
     pilot.row.arm = t >= 11.0 && t < 12.2;
     pilot.row.ly = t >= 13.5 ? 1.0 : 0.0;
     if (t >= 15.0) stop = 1;  // như SIGTERM giữa lúc FLYING
   };
   RunOptions o;
   o.stop = &stop;
-  const auto t_wall = std::chrono::steady_clock::now();
   run_session(*loop, *sink, clk, nullptr, p, o);
-  const double wall = since(t_wall);
+  const double wall = since(t_last_cycle);
   ASSERT_EQ(loop->fsm().state(), FlightState::Flying) << "điều kiện thử: đang bay lúc dừng";
 
   const auto fr = parse_sent(bus->sent());
