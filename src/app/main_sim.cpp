@@ -108,7 +108,7 @@ int main(int argc, char** argv) {
     auto logger = std::make_unique<Logger>(args.log);
 
     // Sim: không phải bàn thử, cho phép FLYING (Options.bench mặc định là true).
-    FlightLoop loop(params, world, world, *pilot, world, world, FlightLoop::Options{/*bench=*/false});
+    FlightLoop loop(params, world, world, *pilot, world, world, FlightLoop::Options{/*bench=*/false, /*hover_known_required=*/false});
     const double t0 = world.now();
     const double end = scenario ? t0 + scenario->end_time()
                                 : (args.duration > 0 ? t0 + args.duration : 1e18);

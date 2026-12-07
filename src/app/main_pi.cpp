@@ -347,7 +347,7 @@ int run_fly(const Args& a, const Params& p) {
   Joystick pilot(a.joy);
   auto motors = make_can_motor_sink(a.can, p, clock);  // hủy = shutdown(); run_session cũng gọi tường minh
   auto logger = std::make_unique<Logger>(log_path);
-  FlightLoop loop(p, imu, *range, pilot, *motors, clock, FlightLoop::Options{/*bench=*/!a.fly});
+  FlightLoop loop(p, imu, *range, pilot, *motors, clock, FlightLoop::Options{/*bench=*/!a.fly, /*hover_known_required=*/true});
 
   RunOptions o;
   o.seconds = a.seconds_given ? a.seconds : 0;

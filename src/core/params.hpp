@@ -103,9 +103,6 @@ struct Params {
   double pilot_timeout_s = 0.5;     // [chon] Phần 1
   double landing_descent_m_s = 0.4;    // [chon] F3a; LANDING có độ cao: hạ đều
   double landing_margin_s = 3.0;    // [chon] LANDING có độ cao: quá h/descent + chừng này thì tắt
-  // Chỉ dùng khi LANDING mà mất độ cao: hạ hở vòng.
-  double landing_thrust_ratio = 0.85;  // [uoc_luong] × ga hover
-  double landing_time_s = 5.0;      // [uoc_luong]
 
   // --- Chu trình bay thật (Drone/architecture-flight.md). Mặc định = giá trị cho sim;
   // config/pi.conf ghi đè cho drone thật.
@@ -144,7 +141,6 @@ struct Params {
   // Hạ cánh có ToF
   double slow_zone_m = 0.3;         // [chon] dưới độ cao này kẹp vz
   double touchdown_vz_m_s = 0.3;    // [chon] tốc độ hạ trong vùng chậm
-  double retake_alt_valid_s = 0.5;  // [chon]
   double link_regain_s = 0.5;       // [chon]
 
   // Độ cao drone thật
@@ -159,6 +155,7 @@ struct Params {
   double lpf_corr_factor = 13;      // [uoc_luong] LPF 5 Hz ở 200 Hz
   double f_bias_max_age_s = 60;     // [chon]
   double f_valid_min_g = 0.3;       // [chon]
+  double vib_measure_s = 1.0;       // [chon] §19.7: đo σ_f ở ARMED ít nhất chừng này mới cho bay
 
   // Tạm (§21.2): mất ToF khi bay, chờ đo P1-P3, chưa chấm PASS
   int tether_mode = 0;              // [chon] 1 = đang buộc dây (cho phép ARM khi chưa đo hover)
@@ -232,7 +229,6 @@ struct Params {
         {"auto_disarm_s", &auto_disarm_s}, {"tilt_fault_deg", &tilt_fault_deg},
         {"tilt_fault_s", &tilt_fault_s}, {"pilot_timeout_s", &pilot_timeout_s},
         {"landing_descent_m_s", &landing_descent_m_s}, {"landing_margin_s", &landing_margin_s},
-        {"landing_thrust_ratio", &landing_thrust_ratio}, {"landing_time_s", &landing_time_s},
         {"motor_rpm_max", &motor_rpm_max}, {"motor_rpm_min", &motor_rpm_min},
         {"arm_battery_min_v", &arm_battery_min_v}, {"battery_land_v", &battery_land_v},
         {"battery_land_s", &battery_land_s}, {"esc_start_timeout_s", &esc_start_timeout_s},
@@ -245,11 +241,12 @@ struct Params {
         {"tof_near_ground_m", &tof_near_ground_m}, {"tof_silence_s", &tof_silence_s},
         {"tof_reinit_s", &tof_reinit_s}, {"loop_stall_s", &loop_stall_s},
         {"slow_zone_m", &slow_zone_m}, {"touchdown_vz_m_s", &touchdown_vz_m_s},
-        {"retake_alt_valid_s", &retake_alt_valid_s}, {"link_regain_s", &link_regain_s},
+        {"link_regain_s", &link_regain_s},
         {"alt_unlearned_max_m", &alt_unlearned_max_m}, {"ceiling_decel", &ceiling_decel},
         {"vz_sp_slew", &vz_sp_slew}, {"vib_max", &vib_max},
         {"vib_sigma_flight", &vib_sigma_flight}, {"lpf_corr_factor", &lpf_corr_factor},
         {"f_bias_max_age_s", &f_bias_max_age_s}, {"f_valid_min_g", &f_valid_min_g},
+        {"vib_measure_s", &vib_measure_s},
         {"hover_tether", &hover_tether}, {"fallback_brake_k", &fallback_brake_k},
         {"fallback_v_target", &fallback_v_target}, {"manual_r_min", &manual_r_min},
         {"manual_r_max", &manual_r_max}, {"manual_deadband", &manual_deadband},

@@ -41,17 +41,21 @@ class Estimator {
   bool initialized_ = false;
 };
 
-// Ước lượng bias gyro khi đứng yên: trung bình trượt của gyro.
+// Ước lượng bias gyro khi đứng yên: trung bình trượt của gyro. Cùng lúc đo f_bias = mean(f_z) − g
+// (lực riêng trục z thân hướng lên, §17.2).
 class GyroCalibrator {
  public:
   explicit GyroCalibrator(const Params& p) : p_(p) {}
   void update(const ImuSample& s, double dt);
   bool ready() const { return still_s_ >= p_.gyro_cal_s; }
+  bool still() const { return still_s_ > 0; }  // mẫu cuối đứng yên
   Vec3 bias() const { return mean_; }
+  double f_bias() const { return f_mean_ - kGravity; }
 
  private:
   const Params& p_;
   Vec3 mean_;
+  double f_mean_ = kGravity;
   double still_s_ = 0;
   bool started_ = false;
 };

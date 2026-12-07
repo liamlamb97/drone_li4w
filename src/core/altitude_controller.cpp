@@ -46,7 +46,7 @@ double AltitudeController::collective(double vz_sp, double vz, double cos_tilt, 
   i_ = clamp(i_ + p_.vz_ki * e * dt, -p_.vz_i_limit, p_.vz_i_limit);
   const double ff = (p_.use_hover_ref_ff && hover_ref_ > 0) ? hover_ref_ : p_.hover_thrust_guess;
   const double t = ff + p_.vz_kp * e + i_;
-  return clamp(t / std::max(cos_tilt, 0.5), p_.collective_min, p_.collective_max);
+  return clamp(t / std::max(cos_tilt, 0.5), p_.collective_min, std::min(p_.collective_max, cap_));
 }
 
 }  // namespace drone

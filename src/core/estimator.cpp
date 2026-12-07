@@ -54,9 +54,11 @@ void GyroCalibrator::update(const ImuSample& s, double dt) {
   }
   if (!started_) {
     mean_ = s.gyro;
+    f_mean_ = -s.accel.z;
     started_ = true;
   } else {
     mean_ += (s.gyro - mean_) * (dt / (p_.gyro_cal_tau_s + dt));
+    f_mean_ += (-s.accel.z - f_mean_) * (dt / (p_.gyro_cal_tau_s + dt));
   }
   still_s_ += dt;
 }

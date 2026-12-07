@@ -87,6 +87,17 @@ TEST(GyroCalibrator, NeedsStillTimeAndAverages) {
   EXPECT_FALSE(cal.ready());
 }
 
+TEST(GyroCalibrator, MeasuresVerticalSpecificForceBias) {
+  Params p;
+  GyroCalibrator cal(p);
+  EXPECT_NEAR(cal.f_bias(), 0.0, 1e-12) << "chưa đo: không bù";
+  for (int i = 0; i < 1000; ++i) cal.update({i * 0.005, {}, {0, 0, -(kGravity + 0.12)}}, 0.005);
+  EXPECT_TRUE(cal.still());
+  EXPECT_NEAR(cal.f_bias(), 0.12, 1e-6);
+  cal.update({0, {0.5, 0, 0}, {0, 0, -(kGravity + 0.12)}}, 0.005);  // bị xoay: mẫu cuối không đứng yên
+  EXPECT_FALSE(cal.still());
+}
+
 TEST(Estimator, InFlightTrustsGyroOverAccel) {
   // Bay nghiêng 20°: accel vẫn đo (0, 0, -g) vì lực đẩy dọc trục thân.
   Params p;

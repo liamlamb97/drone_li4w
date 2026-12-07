@@ -58,7 +58,9 @@ const char* Logger::header() {
          "esc_cmd1,esc_cmd2,esc_cmd3,esc_cmd4,esc_rpm1,esc_rpm2,esc_rpm3,esc_rpm4,"
          "esc_pct1,esc_pct2,esc_pct3,esc_pct4,esc_v1,esc_v2,esc_v3,esc_v4,"
          "esc_err1,esc_err2,esc_err3,esc_err4,esc_age1,esc_age2,esc_age3,esc_age4,"
-         "batt_v,batt_low_warn,esc_ready,esc_spinning,esc_stalled,armed_sent,reason\n";
+         "batt_v,batt_low_warn,esc_ready,esc_spinning,esc_stalled,armed_sent,reason,"
+         // Dự phòng mất ToF (TẠM, §15.8) + σ rung (§18.3).
+         "alt_mode,hover_ref,hover_learned,accel_bias_z,fb_r,td_suspect,td_confirm,vz_at_loss,vib_sigma\n";
 }
 
 namespace {
@@ -104,7 +106,10 @@ void Logger::write_row(std::FILE* f, const LogRow& r) {
   std::fprintf(f, "%.1f,%d,%d,%d,%d,%d,", c.esc.battery_v, c.batt_low_warn, c.esc.ready, c.esc.spinning,
                c.esc.stalled, c.armed_sent);
   put_csv_text(f, c.reason.data());
-  std::fputc('\n', f);
+  const char* mode = c.state == FlightState::AltManual ? "MANUAL"
+                     : c.state == FlightState::BlindLanding ? "BLIND" : "TOF";
+  std::fprintf(f, ",%s,%.4f,%d,%.4f,%.4f,%d,%d,%.3f,%.3f\n", mode, c.hover_ref, c.hover_learned, c.accel_bias_z,
+               c.fb_r, c.td_suspect, c.td_confirm, c.vz_at_loss, c.vib_sigma);
 }
 
 }  // namespace drone

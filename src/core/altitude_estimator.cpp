@@ -1,5 +1,6 @@
 #include "core/altitude_estimator.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 namespace drone {
@@ -25,6 +26,8 @@ void AltitudeEstimator::correct(const RangeSample& s, const Quat& q) {
     h_ = h_meas;
     vz_ = 0;
     last_fix_t_ = s.t;
+    fixes_ = 0;
+    remember(s.t, h_meas);
     return;
   }
   const double e = h_meas - h_;
@@ -36,6 +39,33 @@ void AltitudeEstimator::correct(const RangeSample& s, const Quat& q) {
   vz_ += 3.0 / (tau * tau) * e * dt;
   bias_ -= 1.0 / (tau * tau * tau) * e * dt;
   last_fix_t_ = s.t;
+  remember(s.t, h_meas);
+}
+
+void AltitudeEstimator::remember(double t, double h) {
+  const auto i = static_cast<std::size_t>(fixes_ % kRing);
+  fix_t_[i] = t;
+  fix_h_[i] = h;
+  ++fixes_;
+}
+
+void AltitudeEstimator::reacquire() {
+  if (fixes_ == 0) return;
+  const int n_all = std::min(fixes_, kRing);
+  const auto last = static_cast<std::size_t>((fixes_ - 1) % kRing);
+  const double t_last = fix_t_[last];
+  double st = 0, sh = 0, stt = 0, sth = 0;
+  int n = 0;
+  for (int k = 0; k < n_all; ++k) {
+    const auto i = static_cast<std::size_t>((fixes_ - 1 - k) % kRing);
+    const double t = fix_t_[i] - t_last;
+    if (t < -p_.tof_regain_s - 1e-9) break;
+    st += t; sh += fix_h_[i]; stt += t * t; sth += t * fix_h_[i];
+    ++n;
+  }
+  h_ = fix_h_[last];
+  const double den = n * stt - st * st;
+  vz_ = n >= 2 && den > 0 ? (n * sth - st * sh) / den : 0.0;
 }
 
 AltEstimate AltitudeEstimator::estimate(double now) const {

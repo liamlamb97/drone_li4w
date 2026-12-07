@@ -1,4 +1,4 @@
-# ToF mất giữa không trung: hạ hở vòng 5 s rồi tắt.
+# TẠM (AT4, §15.4 / §16.5): ToF mất giữa không trung ở 8.0 s (cần giữa), 8.5 s kéo cần trái xuống: ALT_MANUAL chỉ hạ, chạm đất → ARMED → DISARMED sau 5 s.
 t,lx,ly,rx,ry,arm,kill,connected,imu_ok,motor_fail,range_ok
 0.0,0,0,0,0,0,0,1,1,-1,1
 2.5,0,0,0,0,1,0,1,1,-1,1
@@ -6,4 +6,5 @@ t,lx,ly,rx,ry,arm,kill,connected,imu_ok,motor_fail,range_ok
 4.0,0,0.8,0,0,0,0,1,1,-1,1
 5.3,0,0,0,0,0,0,1,1,-1,1
 8.0,0,0,0,0,0,0,1,1,-1,0
-14.0,0,0,0,0,0,0,1,1,-1,0
+8.5,0,-1,0,0,0,0,1,1,-1,0
+20.0,0,-1,0,0,0,0,1,1,-1,0

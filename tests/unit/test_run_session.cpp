@@ -38,7 +38,7 @@ class Rig : public ::testing::Test {
     auto b = std::make_unique<FakeEscBus>(clk);
     bus = b.get();
     sink = make_can_motor_sink_for_test(std::move(b), p, clk);
-    loop = std::make_unique<FlightLoop>(p, imu, range, pilot, *sink, clk, FlightLoop::Options{/*bench=*/false});
+    loop = std::make_unique<FlightLoop>(p, imu, range, pilot, *sink, clk, FlightLoop::Options{/*bench=*/false, /*hover_known_required=*/false});
   }
 };
 class AT7_Run : public Rig {};
@@ -185,7 +185,7 @@ TEST(RB1_Budget, FlyingCycleCostWithinBudget) {
     StepRange range(clk, p);
     RowPilot pilot(p);
     HealthyMotors null_motors;
-    FlightLoop loop(p, imu, range, pilot, null_motors, clk, FlightLoop::Options{/*bench=*/false});
+    FlightLoop loop(p, imu, range, pilot, null_motors, clk, FlightLoop::Options{/*bench=*/false, /*hover_known_required=*/false});
     imu.hook = [&](double t) {
       pilot.row.arm = t >= 11.0 && t < 12.2;
       pilot.row.ly = (t >= 13.5) ? 1.0 : 0.0;

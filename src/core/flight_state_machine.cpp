@@ -13,11 +13,9 @@ void FlightStateMachine::go(FlightState s, std::string why) {
     // tự disarm ngay khi vừa arm.
     state_since_ = now_;
     landed_since_ = -1;
-    if (s != FlightState::Landing) {
-      landing_cause_ = LandingCause::None;
-      landing_expired_ = false;
-      landing_blind_ = false;
-    }
+    if (s != FlightState::Landing) landing_expired_ = false;
+    // Nguyên nhân hạ đi theo LANDING ↔ ALT_MANUAL ↔ BLIND_LANDING (§16.6, §18.7); hết khi bay lại / xuống đất.
+    if (s == FlightState::Flying || !airborne(s)) landing_cause_ = LandingCause::None;
   }
   state_ = s;
   reason_ = std::move(why);
@@ -72,17 +70,33 @@ void FlightStateMachine::start_landing(const FsmInput& in, LandingCause cause, s
   go(FlightState::Landing, std::move(why));
   landing_cause_ = cause;
   landing_expired_ = false;
-  // Hạn tính MỘT lần lúc vào LANDING (F1); hết hạn không tắt motor (§16.3).
-  if (in.alt.valid) {
-    landing_blind_ = false;
-    landing_deadline_ = in.t + std::max(in.alt.h, 0.0) / p_.landing_descent_m_s + p_.landing_margin_s;
-  } else {
-    go_blind(in);
-    landing_deadline_ = in.t + p_.landing_time_s;
+  // Hạn tính MỘT lần lúc vào LANDING (F1); hết hạn không tắt motor (§16.3). LANDING luôn có ToF.
+  landing_deadline_ = in.t + std::max(in.alt.h, 0.0) / p_.landing_descent_m_s + p_.landing_margin_s;
+}
+
+void FlightStateMachine::enter_fallback(bool link_lost, LandingCause cause) {
+  const LandingCause keep = std::max(landing_cause_, cause);
+  if (link_lost) go(FlightState::BlindLanding, "Mất ToF và tay cầm: hạ mù");
+  else go(FlightState::AltManual, "Mất ToF: ga tay chỉ hạ");
+  landing_cause_ = keep;
+}
+
+void FlightStateMachine::raise_cause(const FsmInput& in, bool esc_bad, bool battery_low_long) {
+  if (esc_bad && landing_cause_ != LandingCause::Esc) {
+    landing_cause_ = LandingCause::Esc;
+    reason_ = esc_reason("ESC lỗi khi đang hạ cánh", in.esc);
+  } else if (battery_low_long && landing_cause_ < LandingCause::Battery) {
+    landing_cause_ = LandingCause::Battery;
+    reason_ = "Đang hạ cánh, pin yếu";
   }
 }
 
-void FlightStateMachine::go_blind(const FsmInput&) { landing_blind_ = true; }
+bool FlightStateMachine::tof_regained(const FsmInput& in) const {
+  if (!in.alt.valid || alt_valid_since_ < 0) return false;
+  if (in.t - alt_valid_since_ >= p_.tof_regain_s) return true;
+  // Sát đất: 3 khung là đủ (§19.2).
+  return in.alt.h < p_.slow_zone_m && in.tof_frames >= p_.tof_regain_frames_low;
+}
 
 FlightState FlightStateMachine::update(const FsmInput& in) {
   now_ = in.t;
@@ -134,7 +148,11 @@ FlightState FlightStateMachine::update(const FsmInput& in) {
           char buf[64];
           std::snprintf(buf, sizeof buf, "Từ chối ARM, pin %.0f V < %.0f V", in.esc.battery_v, p_.arm_battery_min_v);
           reason_ = buf;
-        } else go(FlightState::Starting, "解鎖");
+        } else if (!(in.f_bias_age_s <= p_.f_bias_max_age_s))
+          reason_ = "Từ chối ARM, f_bias (hiệu chuẩn gia tốc kế) quá cũ hoặc chưa đo: để drone đứng yên";
+        else if (opt_.hover_known_required && !opt_.bench && p_.tether_mode == 0 && !(p_.hover_tether > 0))
+          reason_ = "Từ chối ARM, chưa đo hover: ghi hover_tether hoặc tether_mode = 1 (đang buộc dây) trong pi.conf";
+        else go(FlightState::Starting, "解鎖");
       }
       break;
 
@@ -152,40 +170,67 @@ FlightState FlightStateMachine::update(const FsmInput& in) {
       else if (gesture) go(FlightState::Disarmed, "上鎖");
       else if (link_lost) go(FlightState::Disarmed, "在地面時手把斷線");
       else if (in.t - state_since_ >= p_.auto_disarm_s) go(FlightState::Disarmed, "自動上鎖");
-      else if (in.pilot.climb > p_.takeoff_stick && in.alt.valid && !opt_.bench) go(FlightState::Flying, "起飛");
+      else if (in.pilot.climb > p_.takeoff_stick && in.alt.valid && !opt_.bench) {
+        // Cổng rung (§18.3, §19.7): đo σ_f ở ARMED đủ vib_measure_s; ở lại ARMED nếu chưa được bay.
+        if (in.t - state_since_ < p_.vib_measure_s) reason_ = "Chưa cho cất cánh: chưa đo rung";
+        else if (!(in.vib_sigma <= p_.vib_max)) reason_ = "Chưa cho cất cánh: rung lớn";
+        else go(FlightState::Flying, "起飛");
+      }
       break;
 
     case FlightState::Flying:
-      if (esc_bad) start_landing(in, LandingCause::Esc, esc_reason("ESC lỗi khi bay, hạ cánh", in.esc));
+      if (!in.alt.valid)
+        enter_fallback(link_lost, esc_bad ? LandingCause::Esc
+                                  : battery_low_long ? LandingCause::Battery : LandingCause::None);
+      else if (esc_bad) start_landing(in, LandingCause::Esc, esc_reason("ESC lỗi khi bay, hạ cánh", in.esc));
       else if (battery_low_long) start_landing(in, LandingCause::Battery, "Hạ cánh vì pin yếu");
       else if (link_lost) start_landing(in, LandingCause::LinkLost, "手把斷線");
-      else if (!in.alt.valid) start_landing(in, LandingCause::AltLost, "高度訊號遺失");
       else if (landed) go(FlightState::Armed, "已降落");
       break;
 
     case FlightState::Landing: {
-      if (!landing_blind_ && !in.alt.valid) go_blind(in);
-      // Nguyên nhân nặng hơn phát sinh khi đang hạ: nâng cause (Esc > Battery > mất tay cầm / độ cao).
-      const bool recoverable = landing_cause_ == LandingCause::LinkLost || landing_cause_ == LandingCause::AltLost;
-      if (esc_bad && landing_cause_ != LandingCause::Esc) {
-        landing_cause_ = LandingCause::Esc;
-        reason_ = esc_reason("ESC lỗi khi đang hạ cánh", in.esc);
-      } else if (battery_low_long && recoverable) {
-        landing_cause_ = LandingCause::Battery;
-        reason_ = "Đang hạ cánh, pin yếu";
+      raise_cause(in, esc_bad, battery_low_long);
+      if (!in.alt.valid) {
+        enter_fallback(link_lost, LandingCause::None);
+        break;
       }
       if (in.t >= landing_deadline_) landing_expired_ = true;
-      const bool cause_gone =
-          (landing_cause_ == LandingCause::LinkLost && link_ok_since_ >= 0 && in.t - link_ok_since_ >= p_.link_regain_s) ||
-          (landing_cause_ == LandingCause::AltLost && alt_valid_since_ >= 0 && in.t - alt_valid_since_ >= p_.retake_alt_valid_s);
+      const bool cause_gone = landing_cause_ == LandingCause::LinkLost && link_ok_since_ >= 0 &&
+                              in.t - link_ok_since_ >= p_.link_regain_s;
       if (landed) go(FlightState::Disarmed, "降落完成");
-      else if (cause_gone && in.pilot.link_ok && in.pilot.climb_active && in.alt.valid)
+      else if (cause_gone && in.pilot.link_ok && in.pilot.climb_active)
         go(FlightState::Flying, "飛手重新接手控制");
       break;
     }
 
-    case FlightState::AltManual:     // chưa có luật: M7 (tạm)
+    // TẠM (§21.2). Cử chỉ L2 + R2 bỏ qua (§19.3); không hạn thời gian tắt motor (§15.1).
+    case FlightState::AltManual:
+      raise_cause(in, esc_bad, battery_low_long);
+      if (in.touchdown) {
+        if (heavy_cause()) go(FlightState::Disarmed, "Đã chạm đất (dò ga), DISARM vì ESC / pin");
+        else go(FlightState::Armed, "Đã chạm đất (dò ga)");
+      } else if (link_lost) {
+        enter_fallback(true, LandingCause::None);
+      } else if (tof_regained(in)) {
+        if (heavy_cause()) {
+          const LandingCause c = landing_cause_;
+          start_landing(in, c, "Có lại ToF, tiếp tục hạ cánh (ESC / pin)");
+        } else {
+          go(FlightState::Flying, "Có lại ToF");
+        }
+      }
+      break;
+
     case FlightState::BlindLanding:
+      raise_cause(in, esc_bad, battery_low_long);
+      if (in.touchdown) {
+        go(FlightState::Disarmed, "Đã chạm đất (dò ga), hạ mù xong");
+      } else if (tof_regained(in)) {
+        const LandingCause c = heavy_cause() ? landing_cause_ : LandingCause::LinkLost;
+        start_landing(in, c, "Có lại ToF khi hạ mù: hạ cánh có ToF");
+      } else if (link_ok_since_ >= 0 && in.t - link_ok_since_ >= p_.link_regain_s) {
+        enter_fallback(false, LandingCause::None);
+      }
       break;
 
     case FlightState::Fault:

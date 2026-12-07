@@ -41,7 +41,7 @@ declare -A RE=(
   [RB7]='^RB7_'
 )
 # ID tạm (§21.2): chạy, báo, KHÔNG chấm PASS.
-declare -A TMP=( [AT4]='^AT4_' [TC6b]='^TC6b_' )
+declare -A TMP=( [AT4]='AT4_*' [TC6b]='TC6b_*' )  # bộ lọc gtest (chạy thẳng unit_tests, gồm cả test DISABLED trong ctest)
 
 FAILS=0
 run_id() {  # $1=ID $2=regex $3=tạm(0/1)
@@ -58,7 +58,17 @@ run_id() {  # $1=ID $2=regex $3=tạm(0/1)
   fi
 }
 
-echo "== Tầng 1: toàn bộ ctest"
+run_tmp() {  # $1=ID $2=bộ lọc gtest: ID tạm (§21.2), chạy thẳng unit_tests, KHÔNG tính vào mã thoát
+  local n; n=$("$BUILD/unit_tests" --gtest_list_tests --gtest_filter="$2" | grep -c '^  ')
+  if "$BUILD/unit_tests" --gtest_filter="$2" >"$BUILD/verify_$1.log" 2>&1; then
+    printf '%-6s TẠM-PASS %3d test (chưa chấm)\n' "$1" "$n"
+  else
+    printf '%-6s TẠM-FAIL %3d test (chưa chấm), log %s; chưa đạt:\n' "$1" "$n" "$BUILD/verify_$1.log"
+    grep '^\[  FAILED  \] .*\.' "$BUILD/verify_$1.log" | sort -u | grep -v ' ms)' | sed 's/^/         /'
+  fi
+}
+
+echo "== Tầng 1: toàn bộ ctest (test AT4 / TC6b chưa đạt số liệu bị DISABLED, chấm riêng ở tầng 2)"
 if ctest --test-dir "$BUILD" -j"$(nproc)" >"$BUILD/verify_all.log" 2>&1; then
   tail -n 3 "$BUILD/verify_all.log" | sed -n 's/^.*tests passed.*/&/p'
   echo "PASS  ALL ctest"
@@ -66,7 +76,7 @@ else echo "FAIL  ALL ctest, log $BUILD/verify_all.log"; FAILS=$((FAILS+1)); fi
 
 echo "== Tầng 2: theo ID (goal-flight.md)"
 for id in TC1 TC2 TC3 TC4 TC5 TC6 TC8 AT1 AT2 AT3 AT5 AT6 AT7 AT8 AT9 RB1 RB2 RB3 RB4 RB5 RB7; do run_id "$id" "${RE[$id]}" 0; done
-for id in AT4 TC6b; do run_id "$id" "${TMP[$id]}" 1; done
+for id in AT4 TC6b; do run_tmp "$id" "${TMP[$id]}"; done
 # TC7 = mọi AT chốt (trừ AT4) đều có test và PASS: tổng hợp từ các dòng trên.
 # TC9: tài liệu có đủ thẻ bài với điều kiện đi tiếp / hủy ngay.
 if [ -f Drone/flight-test-cards.md ] && [ "$(grep -c '^### Thẻ ' Drone/flight-test-cards.md)" -ge 5 ] \

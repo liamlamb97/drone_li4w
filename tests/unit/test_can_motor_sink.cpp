@@ -304,7 +304,7 @@ TEST_F(TC1_PowerOn, FullCycleOnFakeBus) {
   StepImu imu{clk};
   StepRange range{clk, p};
   RowPilot pilot{p};
-  FlightLoop loop(p, imu, range, pilot, *sink, clk, FlightLoop::Options{/*bench=*/false});
+  FlightLoop loop(p, imu, range, pilot, *sink, clk, FlightLoop::Options{/*bench=*/false, /*hover_known_required=*/false});
 
   const char* env = std::getenv("DRONE_SAMPLE_LOG");
   const std::string log_path =

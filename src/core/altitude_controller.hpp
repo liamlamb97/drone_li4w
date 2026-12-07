@@ -3,6 +3,8 @@
 // Gạt cần: bay theo vận tốc, độ cao đặt bám theo độ cao hiện tại.
 // Thả cần: giữ độ cao đặt (P độ cao). Sơ đồ: mục 4.8 trong thiết kế.
 
+#include <cmath>
+
 #include "core/params.hpp"
 #include "core/types.hpp"
 
@@ -25,6 +27,8 @@ class AltitudeController {
   double ceiling_m() const;
   // Bắt đầu dịu vz đặt từ vz đo (lúc ToF có lại), tốc độ vz_sp_slew, tới khi chạm lệnh phi công.
   void begin_slew(double vz_measured) { slew_vz_ = vz_measured; slew_active_ = true; }
+  // Trần ga sau khi ToF có lại từ dự phòng (§19.2: regain_collective_max_ratio·hover_ref); INFINITY = tắt.
+  void set_collective_cap(double c) { cap_ = c; }
   // Vùng chậm: dưới slow_zone_m không hạ nhanh hơn touchdown_vz_m_s.
   double clamp_slow_zone(double vz_sp, double h) const;
 
@@ -46,6 +50,7 @@ class AltitudeController {
   bool hover_learned_ = false;
   bool slew_active_ = false;
   double slew_vz_ = 0;
+  double cap_ = INFINITY;
 };
 
 }  // namespace drone

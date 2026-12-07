@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <cstdio>
 
 #include "core/altitude_controller.hpp"
 #include "core/altitude_estimator.hpp"
@@ -292,4 +293,39 @@ TEST(TC6_Alt, TouchdownVzLeq0p5FromSlowZone) {
   }
   EXPECT_LE(h, 0.0);
   EXPECT_GE(vz_touch, -0.5);
+}
+
+// ---- AT4 (TẠM, §16.7, §20.1): bias đóng băng khi mất ToF, có lại thì vz = độ dốc bình phương tối thiểu ----
+
+TEST(AT4_Est, FreezeBiasAndReacquireSlope) {
+  Params p;
+  AltitudeEstimator est(p);
+  double t = 0;
+  // Học bias 0.2 m/s² khi đứng yên có ToF.
+  run_est(est, p, t, 20.0, [](double) { return 0.5; }, [](double) { return 0.0; }, 0.2);
+  const double learned = est.accel_bias();
+  ASSERT_NEAR(learned, 0.2, 0.02) << "bias đứng học được (đo − thật)";
+  // Mất ToF 2 s: chỉ dự đoán, bias không đổi.
+  const Quat q;
+  for (int i = 0; i < 400; ++i) {
+    t += kDt;
+    est.predict(q, Vec3{0, 0, -kGravity - 0.2}, kDt);
+  }
+  EXPECT_FALSE(est.estimate(t).valid);
+  EXPECT_EQ(est.accel_bias(), learned) << "đóng băng lúc mất";
+  // Có lại ToF: đang hạ đều −0.6 m/s, mẫu 30 Hz.
+  const double t0 = t;
+  auto h_of = [&](double tt) { return 0.4 - 0.6 * (tt - t0); };
+  int fixes = 0;
+  for (double tt = t0; tt < t0 + p.tof_regain_s + 1e-9; tt += 1.0 / 30) {
+    est.correct({tt, h_of(tt) + p.range_offset_m}, q);
+    ++fixes;
+  }
+  EXPECT_EQ(est.fixes_since_reacquired(), fixes);
+  const double t_end = t0 + (fixes - 1) / 30.0;
+  est.reacquire();
+  const AltEstimate a = est.estimate(t_end);
+  std::printf("[SỐ] có lại ToF: h %.3f (thật %.3f), vz %.3f (thật −0.600) từ %d mẫu\n", a.h, h_of(t_end), a.vz, fixes);
+  EXPECT_NEAR(a.h, h_of(t_end), 1e-6);
+  EXPECT_NEAR(a.vz, -0.6, 1e-6);
 }

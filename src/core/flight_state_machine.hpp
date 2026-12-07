@@ -1,7 +1,8 @@
 #pragma once
-// Trạng thái: DISARMED, STARTING, ARMED, FLYING, LANDING, FAULT (+ ALT_MANUAL, BLIND_LANDING: M7, chưa có luật).
-// Sơ đồ: Drone/architecture-flight.md §3.3, §10 F1/F6/F18/F20, §16.3, §17.7.
+// Trạng thái: DISARMED, STARTING, ARMED, FLYING, LANDING, FAULT + (TẠM, §21.2) ALT_MANUAL, BLIND_LANDING.
+// Sơ đồ: Drone/architecture-flight.md §3.3, §10 F1/F6/F18/F20, §15.1, §16.3, §16.6, §17.7, §18.7, §19.3.
 
+#include <cmath>
 #include <string>
 
 #include "core/params.hpp"
@@ -9,8 +10,10 @@
 
 namespace drone {
 
-// Vì sao đang LANDING. Esc và Battery không cho phi công lấy lại điều khiển (F1).
-enum class LandingCause : uint8_t { None, LinkLost, AltLost, Esc, Battery };
+// Vì sao đang hạ (LANDING / ALT_MANUAL / BLIND_LANDING). Esc và Battery không cho phi công lấy lại
+// điều khiển (F1) và chạm đất trong dự phòng → DISARMED (§17.7).
+// Thứ tự = mức nặng (raise_cause chỉ nâng lên).
+enum class LandingCause : uint8_t { None, LinkLost, Battery, Esc };
 
 struct FsmInput {
   double t = 0;           // s
@@ -23,10 +26,19 @@ struct FsmInput {
   EscSummary esc;         // mặc định = KHÔNG sẵn sàng: ai không điền thì không ARM được
   double cycle_s = 0;     // thời gian chu kỳ vừa rồi; >= loop_stall_s khi motor quay = FAULT (F6)
   bool cmd_fault = false; // SafeCommand::non_finite() của chu kỳ trước (F6)
+  // Hiệu chuẩn gia tốc kế và rung (§17.2, §18.2, §18.3, §19.7). Mặc định = chưa đo (an toàn).
+  double f_bias_age_s = INFINITY;  // tuổi lần đo f_bias gần nhất (DISARMED đứng yên)
+  double vib_sigma = INFINITY;     // σ_f sau LPF 5 Hz đo trong ARMED; NaN / ∞ = chưa đo được
+  // Dự phòng mất ToF (TẠM, §21.2). Sự kiện do FlightLoop đo; FSM quyết định chuyển trạng thái.
+  int tof_frames = 0;              // số mẫu ToF được nhận liên tiếp từ lần có lại gần nhất
+  bool touchdown = false;          // AltFallback xác nhận chạm đất chắc chắn (chu kỳ trước)
 };
 
 struct FsmOptions {
   bool bench = true;  // trên bàn: cấm FLYING. Mặc định an toàn; sim đặt false tường minh.
+  // Drone thật (§21.2): ARM cần hover_tether > 0 hoặc tether_mode = 1 (pi.conf) hoặc bench.
+  // Mặc định an toàn; sim và test đặt false tường minh.
+  bool hover_known_required = true;
 };
 
 class FlightStateMachine {
@@ -39,8 +51,6 @@ class FlightStateMachine {
   FlightState state() const { return state_; }
   // Lý do của lần chuyển trạng thái gần nhất, hoặc lần arm bị từ chối gần nhất.
   const std::string& reason() const { return reason_; }
-  // LANDING mà không có độ cao: bộ điều khiển phải hạ hở vòng.
-  bool landing_blind() const { return landing_blind_; }
   LandingCause landing_cause() const { return landing_cause_; }
   // LANDING đã quá hạn (§16.3): không tắt motor, chỉ chờ nhận chạm đất.
   bool landing_expired() const { return landing_expired_; }
@@ -53,7 +63,12 @@ class FlightStateMachine {
   bool link_lost_for(const FsmInput& in, double seconds);
   bool landed_for(const FsmInput& in, double seconds);
   void start_landing(const FsmInput& in, LandingCause cause, std::string why);
-  void go_blind(const FsmInput& in);
+  // Mất ToF khi đang bay / hạ: còn tay cầm → ALT_MANUAL, không → BLIND_LANDING (§15.1, §16.6).
+  void enter_fallback(bool link_lost, LandingCause cause);
+  // ESC lỗi / pin thấp khi đang hạ: nâng nguyên nhân (Esc > Battery > mất tay cầm), không đổi trạng thái.
+  void raise_cause(const FsmInput& in, bool esc_bad, bool battery_low_long);
+  bool tof_regained(const FsmInput& in) const;
+  bool heavy_cause() const { return landing_cause_ == LandingCause::Esc || landing_cause_ == LandingCause::Battery; }
   // Phần lý do ESC cho FAULT / LANDING: "<tiền tố>: <ESC nào, lỗi gì>".
   static std::string esc_reason(const char* prefix, const EscSummary& e);
 
@@ -73,7 +88,6 @@ class FlightStateMachine {
   double landed_since_ = -1;    // lúc bắt đầu thoả điều kiện "đã đáp"
   double landing_deadline_ = 0; // tính một lần lúc vào LANDING
   bool landing_expired_ = false;
-  bool landing_blind_ = false;
   LandingCause landing_cause_ = LandingCause::None;
   double now_ = 0;
 };

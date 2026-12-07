@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
+
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -84,6 +86,7 @@ TEST(TC8_Log, NewColumnsAtEndInOrder) {
   for (const char* g : {"esc_cmd", "esc_rpm", "esc_pct", "esc_v", "esc_err", "esc_age"})
     for (int i = 1; i <= 4; ++i) expect += "," + std::string(g) + std::to_string(i);
   expect += ",batt_v,batt_low_warn,esc_ready,esc_spinning,esc_stalled,armed_sent,reason";
+  expect += ",alt_mode,hover_ref,hover_learned,accel_bias_z,fb_r,td_suspect,td_confirm,vz_at_loss,vib_sigma";
   std::string h = Logger::header();
   while (!h.empty() && (h.back() == '\n' || h.back() == '\r')) h.pop_back();
   const auto cols = split_plain(h);
@@ -159,6 +162,9 @@ TEST(TC8_Log, ReasonIsCsvEscaped) {
   set_reason(r.c, "ESC lỗi: M3 (node 67), \"mất\"\nxuống dòng");
   const auto lines = write_rows({r});
   ASSERT_EQ(lines.size(), 2u) << "xuống dòng trong lý do không được tách dòng log";
+  const auto head = split_plain(lines[0]);
   const auto row = split_csv(lines[1]);
-  EXPECT_EQ(row.back(), "ESC lỗi: M3 (node 67), \"mất\" xuống dòng");
+  ASSERT_EQ(row.size(), head.size());
+  const auto at = std::find(head.begin(), head.end(), "reason") - head.begin();
+  EXPECT_EQ(row[static_cast<std::size_t>(at)], "ESC lỗi: M3 (node 67), \"mất\" xuống dòng");
 }

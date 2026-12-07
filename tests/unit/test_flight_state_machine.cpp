@@ -15,10 +15,13 @@ struct Rig {
   Params p;
   FlightStateMachine fsm;
   FsmInput in;
-  explicit Rig(bool bench = false) : fsm(p, FlightStateMachine::Options{bench}) {
+  explicit Rig(bool bench = false, bool hover_known_required = false)
+      : fsm(p, FlightStateMachine::Options{bench, hover_known_required}) {
     in.pilot.link_ok = true;
     in.alt = {0.0, 0.0, true};  // trên sàn, có ToF
     in.esc = EscSummary::healthy();
+    in.f_bias_age_s = 0;  // vừa hiệu chuẩn gia tốc kế
+    in.vib_sigma = 0.1;   // rung nhỏ
   }
   void stick(double climb) {
     in.pilot.climb = climb;
@@ -48,6 +51,7 @@ struct Rig {
   void take_off() {
     arm();
     if (::testing::Test::HasFatalFailure()) return;
+    run(p.vib_measure_s);  // đo rung ở ARMED đủ lâu (§19.7)
     stick(0.8);
     ASSERT_EQ(run(0.01), FlightState::Flying);
     in.alt = {1.0, 0.0, true};  // đã lên tới 1 m
@@ -74,6 +78,8 @@ class AT5_Esc : public Fsm {};
 class AT6_Fault : public Fsm {};
 class AT8_Battery : public Fsm {};
 class AT9_Bench : public Fsm {};
+class TC4_Armed : public Fsm {};
+class AT4_Fsm : public Fsm {};  // TẠM (§21.2)
 
 }  // namespace
 
@@ -144,7 +150,6 @@ TEST_F(Fsm, LinkLossLandsUntilTouchdown) {
   in.pilot.link_ok = false;
   EXPECT_EQ(run(0.45), FlightState::Flying);
   EXPECT_EQ(run(0.1), FlightState::Landing);
-  EXPECT_FALSE(fsm.landing_blind());
   in.alt = {0.5, -0.5, true};
   EXPECT_EQ(run(1.0), FlightState::Landing);
   in.alt = {0.05, 0.0, true};  // chạm đất
@@ -162,16 +167,6 @@ TEST_F(Fsm, LandingDeadlineIsTrackedButDoesNotDisarm) {
   EXPECT_FALSE(fsm.landing_expired());
   EXPECT_EQ(run(0.2), FlightState::Landing);  // §16.3: hết hạn không DISARM
   EXPECT_TRUE(fsm.landing_expired());
-}
-
-TEST_F(Fsm, AltitudeLossLandsBlind) {
-  take_off();
-  in.alt.valid = false;
-  EXPECT_EQ(run(0.005), FlightState::Landing);
-  EXPECT_EQ(fsm.reason(), "高度訊號遺失");
-  EXPECT_TRUE(fsm.landing_blind());
-  EXPECT_EQ(run(4.9), FlightState::Landing);
-  EXPECT_EQ(run(0.2), FlightState::Landing);  // hết hạn mà chưa chạm đất: không tắt motor trên không
 }
 
 TEST_F(Fsm, StickDownOnGroundLandsThenAutoDisarms) {
@@ -455,24 +450,13 @@ TEST_F(TC6_Landing, LinkBackAllowsRetake) {
   EXPECT_EQ(run(0.2), FlightState::Flying);
 }
 
-TEST_F(TC6_Landing, AltBackAllowsRetakeAfterValidFor0p5s) {
-  take_off();
-  in.alt.valid = false;
-  run(0.01);
-  ASSERT_EQ(fsm.state(), FlightState::Landing);
-  ASSERT_EQ(fsm.landing_cause(), LandingCause::AltLost);
-  in.alt = {1.0, 0.0, true};
-  stick(0.3);
-  EXPECT_EQ(run(p.retake_alt_valid_s - 0.1), FlightState::Landing);
-  EXPECT_EQ(run(0.2), FlightState::Flying);
-}
-
-// ---- AT2: KILL ở mọi trạng thái đạt được ở M4 (ALT_MANUAL / BLIND_LANDING: M7) ----
+// ---- AT2: KILL ở mọi trạng thái (cả ALT_MANUAL, BLIND_LANDING) ----
 
 TEST_F(AT2_Kill, FromEveryState) {
-  const FlightState reachable[] = {FlightState::Disarmed, FlightState::Starting, FlightState::Armed,
-                                   FlightState::Flying, FlightState::Landing, FlightState::Fault};
-  for (FlightState target : reachable) {
+  const FlightState all[] = {FlightState::Disarmed, FlightState::Starting,  FlightState::Armed,
+                             FlightState::Flying,   FlightState::Landing,   FlightState::Fault,
+                             FlightState::AltManual, FlightState::BlindLanding};
+  for (FlightState target : all) {
     Rig r;
     switch (target) {
       case FlightState::Starting: r.start(); break;
@@ -480,7 +464,11 @@ TEST_F(AT2_Kill, FromEveryState) {
       case FlightState::Flying: r.take_off(); break;
       case FlightState::Landing: r.take_off(); r.in.pilot.link_ok = false; r.run(0.6); r.in.pilot.link_ok = true; break;
       case FlightState::Fault: r.take_off(); r.in.imu_fault = true; r.run(0.01); break;
-      default: break;
+      case FlightState::AltManual: r.take_off(); r.in.alt.valid = false; r.run(0.01); break;
+      case FlightState::BlindLanding:
+        // Mất cả ToF lẫn tay cầm; KILL đến cùng chu kỳ tay cầm vừa có lại (trước khi về ALT_MANUAL).
+        r.take_off(); r.in.alt.valid = false; r.in.pilot.link_ok = false; r.run(0.6); r.in.pilot.link_ok = true; break;
+      case FlightState::Disarmed: break;
     }
     ASSERT_EQ(r.fsm.state(), target) << to_string(target);
     r.in.pilot.kill = true;
@@ -677,4 +665,205 @@ TEST_F(AT9_Bench, BenchModeStillWalksStartingToArmedToDisarmed) {
 
 TEST_F(AT9_Bench, DefaultOptionsAreBench) {
   EXPECT_TRUE(FlightStateMachine::Options{}.bench);
+}
+
+// ---- TC2 (thêm ở M7): f_bias quá cũ, chưa đo hover (§18.2, §21.2) ----
+
+TEST_F(TC2_Arm, FBiasStale) {
+  in.f_bias_age_s = p.f_bias_max_age_s + 1;
+  in.pilot.arm_combo = true;
+  EXPECT_EQ(run(1.5), FlightState::Disarmed);
+  EXPECT_NE(fsm.reason().find("f_bias"), std::string::npos) << fsm.reason();
+  in.f_bias_age_s = INFINITY;  // chưa từng đo
+  in.pilot.arm_combo = false;
+  run(0.01);
+  in.pilot.arm_combo = true;
+  EXPECT_EQ(run(1.5), FlightState::Disarmed);
+}
+
+TEST_F(TC2_Arm, HoverNotMeasured) {
+  // Drone thật (main_pi): chưa có hover_tether, không tether_mode, không bench → từ chối.
+  Rig r(/*bench=*/false, /*hover_known_required=*/true);
+  r.in.pilot.arm_combo = true;
+  EXPECT_EQ(r.run(1.5), FlightState::Disarmed);
+  EXPECT_NE(r.fsm.reason().find("chưa đo hover"), std::string::npos) << r.fsm.reason();
+  // Mỗi lối mở: tether_mode = 1, hover_tether > 0, bench.
+  for (int k = 0; k < 3; ++k) {
+    Rig q(/*bench=*/k == 2, true);
+    if (k == 0) q.p.tether_mode = 1;
+    if (k == 1) q.p.hover_tether = 0.36;
+    q.in.pilot.arm_combo = true;
+    q.run(1.1);
+    q.in.pilot.arm_combo = false;
+    EXPECT_EQ(q.run(0.01), FlightState::Armed) << k << ": " << q.fsm.reason();
+  }
+  // Sim (hover_known_required = false) không bị chặn.
+  Rig sim;
+  sim.arm();
+}
+
+// ---- TC4: cổng rung ARMED → FLYING (§18.3, §19.7) ----
+
+TEST_F(TC4_Armed, RefusesFlyBeforeVibMeasured) {
+  arm();
+  stick(0.8);
+  EXPECT_EQ(run(p.vib_measure_s - 0.1), FlightState::Armed);
+  EXPECT_NE(fsm.reason().find("chưa đo rung"), std::string::npos) << fsm.reason();
+  EXPECT_EQ(run(0.2), FlightState::Flying);  // giữ cần: đủ thời gian đo thì cất cánh
+}
+
+TEST_F(TC4_Armed, RefusesFlyWhenVibHigh) {
+  arm();
+  run(p.vib_measure_s);
+  in.vib_sigma = p.vib_max + 0.1;
+  stick(0.8);
+  EXPECT_EQ(run(0.5), FlightState::Armed);
+  EXPECT_NE(fsm.reason().find("rung lớn"), std::string::npos) << fsm.reason();
+  in.vib_sigma = NAN;  // không đo được = không cho bay
+  EXPECT_EQ(run(0.1), FlightState::Armed);
+  EXPECT_EQ(run(p.auto_disarm_s), FlightState::Disarmed) << "đồng hồ tự DISARM vẫn chạy";
+}
+
+// ---- AT4 (TẠM, §15.1, §16.6, §17.7, §18.7, §19.3): ALT_MANUAL, BLIND_LANDING ----
+
+TEST_F(AT4_Fsm, AltLostInFlightGoesAltManual) {
+  take_off();
+  in.alt.valid = false;  // AltEstimate.valid = false đã là "mất > 0.3 s" (range_timeout_s)
+  EXPECT_EQ(run(0.005), FlightState::AltManual);
+  EXPECT_EQ(run(30.0), FlightState::AltManual) << "không hạn thời gian, không tự tắt motor";
+}
+
+TEST_F(AT4_Fsm, NoAltNoArm) {
+  in.alt.valid = false;
+  in.pilot.arm_combo = true;
+  EXPECT_EQ(run(1.5), FlightState::Disarmed);
+}
+
+TEST_F(AT4_Fsm, AltManualBackToFlyingAfter0p3sTof) {
+  take_off();
+  in.alt.valid = false;
+  run(0.01);
+  ASSERT_EQ(fsm.state(), FlightState::AltManual);
+  in.alt = {0.5, -0.2, true};
+  in.tof_frames = 1;
+  EXPECT_EQ(run(p.tof_regain_s - 0.05), FlightState::AltManual);
+  EXPECT_EQ(run(0.1), FlightState::Flying);
+}
+
+TEST_F(AT4_Fsm, AltManualRegainLowUses3Frames) {
+  take_off();
+  in.alt.valid = false;
+  run(0.01);
+  in.alt = {0.15, -0.6, true};  // dưới slow_zone_m
+  in.tof_frames = p.tof_regain_frames_low - 1;
+  EXPECT_EQ(run(0.01), FlightState::AltManual);
+  in.tof_frames = p.tof_regain_frames_low;
+  EXPECT_EQ(run(0.005), FlightState::Flying);
+}
+
+TEST_F(AT4_Fsm, AltManualLinkLostToBlind) {
+  take_off();
+  in.alt.valid = false;
+  run(0.01);
+  in.pilot.link_ok = false;
+  EXPECT_EQ(run(p.pilot_timeout_s - 0.05), FlightState::AltManual);
+  EXPECT_EQ(run(0.1), FlightState::BlindLanding);
+}
+
+TEST_F(AT4_Fsm, FlyingLostBothGoesBlind) {
+  take_off();
+  in.pilot.link_ok = false;
+  run(p.pilot_timeout_s + 0.01);  // LANDING vì mất tay cầm
+  ASSERT_EQ(fsm.state(), FlightState::Landing);
+  in.alt.valid = false;
+  EXPECT_EQ(run(0.005), FlightState::BlindLanding);
+}
+
+TEST_F(AT4_Fsm, BlindLinkBackToAltManual) {
+  take_off();
+  in.alt.valid = false;
+  in.pilot.link_ok = false;
+  run(0.6);
+  ASSERT_EQ(fsm.state(), FlightState::BlindLanding);
+  in.pilot.link_ok = true;
+  EXPECT_EQ(run(p.link_regain_s - 0.05), FlightState::BlindLanding);
+  EXPECT_EQ(run(0.1), FlightState::AltManual);
+}
+
+TEST_F(AT4_Fsm, BlindToLandingOnTof) {
+  take_off();
+  in.alt.valid = false;
+  in.pilot.link_ok = false;
+  run(0.6);
+  ASSERT_EQ(fsm.state(), FlightState::BlindLanding);
+  in.alt = {0.5, -0.5, true};
+  in.tof_frames = 1;
+  EXPECT_EQ(run(p.tof_regain_s - 0.05), FlightState::BlindLanding);
+  EXPECT_EQ(run(0.1), FlightState::Landing);
+  EXPECT_EQ(fsm.landing_cause(), LandingCause::LinkLost);
+}
+
+TEST_F(AT4_Fsm, LandingAltLostGoesAltManualOrBlind) {
+  for (int link = 0; link < 2; ++link) {
+    Rig r;
+    r.take_off();
+    r.in.esc.battery_v = r.p.battery_land_v;  // LANDING vì pin, còn tay cầm
+    r.run(r.p.battery_land_s + 0.1);
+    ASSERT_EQ(r.fsm.state(), FlightState::Landing);
+    if (!link) r.in.pilot.link_ok = false;
+    r.run(r.p.pilot_timeout_s + 0.01);
+    r.in.alt.valid = false;
+    EXPECT_EQ(r.run(0.005), link ? FlightState::AltManual : FlightState::BlindLanding);
+    EXPECT_EQ(r.fsm.landing_cause(), LandingCause::Battery) << "nguyên nhân giữ nguyên";
+    // ToF có lại: cause pin → LANDING, không FLYING.
+    r.in.alt = {0.5, -0.3, true};
+    r.in.tof_frames = 10;
+    r.in.pilot.link_ok = true;
+    EXPECT_EQ(r.run(r.p.tof_regain_s + 0.05), FlightState::Landing);
+  }
+}
+
+TEST_F(AT4_Fsm, EscCauseInsideFallbackSetsCauseAndDisarmsOnTouch) {
+  take_off();
+  in.alt.valid = false;
+  run(0.01);
+  ASSERT_EQ(fsm.state(), FlightState::AltManual);
+  in.esc.ready = false;
+  EXPECT_EQ(run(0.1), FlightState::AltManual) << "đã chỉ hạ được: không đổi trạng thái";
+  EXPECT_EQ(fsm.landing_cause(), LandingCause::Esc);
+  in.touchdown = true;
+  EXPECT_EQ(run(0.005), FlightState::Disarmed) << "cause ESC: chạm đất → DISARMED (§17.7)";
+}
+
+TEST_F(AT4_Fsm, AltManualTouchdownGoesArmedBlindDisarms) {
+  take_off();
+  in.alt.valid = false;
+  run(0.01);
+  in.touchdown = true;
+  EXPECT_EQ(run(0.005), FlightState::Armed);
+  EXPECT_EQ(run(p.auto_disarm_s + 0.1), FlightState::Disarmed);
+  Rig r;
+  r.take_off();
+  r.in.alt.valid = false;
+  r.in.pilot.link_ok = false;
+  r.run(0.6);
+  ASSERT_EQ(r.fsm.state(), FlightState::BlindLanding);
+  r.in.touchdown = true;
+  EXPECT_EQ(r.run(0.005), FlightState::Disarmed);
+}
+
+TEST_F(AT4_Fsm, GestureIgnored) {
+  take_off();
+  in.alt.valid = false;
+  run(0.01);
+  in.pilot.arm_combo = true;
+  EXPECT_EQ(run(2.0), FlightState::AltManual) << "L2 + R2 bỏ qua trong ALT_MANUAL (§19.3)";
+}
+
+TEST_F(AT4_Fsm, FallbackFaultsOnImu) {
+  take_off();
+  in.alt.valid = false;
+  run(0.01);
+  in.imu_fault = true;
+  EXPECT_EQ(run(0.005), FlightState::Fault);
 }

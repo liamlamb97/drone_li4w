@@ -44,7 +44,7 @@ class Log:
         self.rows = []
         with open(path) as f:
             for r in csv.DictReader(f):
-                self.rows.append({k: (v if k in ("state", "reason") else (float(v) if v != "" else float("nan"))) for k, v in r.items()})
+                self.rows.append({k: (v if k in ("state", "reason", "alt_mode") else (float(v) if v != "" else float("nan"))) for k, v in r.items()})
         t0 = self.rows[0]["t"] - 0.005
         for r in self.rows:
             r["rel"] = r["t"] - t0  # thời gian theo kịch bản
@@ -69,6 +69,20 @@ def h_true(r):
 
 def motors_off(r):
     return all(r[f"m{i}"] == 0.0 for i in range(4))
+
+
+def touchdown_of(L, after):
+    """Mẫu đầu tiên sau `after` mà thân đã chạm sàn (độ cao thật < 1 cm) và tốc độ chạm (m/s, trung bình 0.1 s trước đó)."""
+    td = L.first(lambda r: h_true(r) < 0.01, after=after)
+    if td is None:
+        return None, None
+    w = L.window(td["rel"] - 0.1, td["rel"] + 1e-9)
+    return td, (h_true(w[0]) - h_true(w[-1])) / (w[-1]["rel"] - w[0]["rel"])
+
+
+def motors_on_while_airborne(L, a, b):
+    """Không có chu kỳ nào motor tắt hẳn khi còn cách sàn > 5 cm (AT4: không tự tắt motor trên không)."""
+    return all(not motors_off(r) for r in L.window(a, b) if h_true(r) > 0.05)
 
 
 def yaw_rate_true(rows):
@@ -132,16 +146,51 @@ def check_ceiling(L, err):
 
 
 def check_range_loss(L, err):
-    land = L.first(lambda r: r["state"] == "LANDING", after=8.0)
+    """AT4 / TC6b (TẠM, §15.4, §16.5): mất ToF ở 8.0 s → ALT_MANUAL ≤ 0.4 s; cần giữa 8.0–8.5 s không leo;
+    8.5 s kéo cần xuống → chạm ≤ 1.5 m/s → ARMED ≤ 1.5 s sau chạm → DISARMED 5 s sau ARMED."""
+    alt_m = L.first(lambda r: r["state"] == "ALT_MANUAL", after=8.0)
+    if not alt_m:
+        return False, "không vào ALT_MANUAL sau khi mất ToF"
+    h_loss = h_true(L.first(lambda r: True, after=8.0))
+    td, v_td = touchdown_of(L, 8.0)
+    if td is None:
+        return False, f"vào ALT_MANUAL sau {alt_m['rel'] - 8.0:.2f} s nhưng không chạm đất"
+    armed = L.first(lambda r: r["state"] == "ARMED", after=td["rel"] - 0.5)
     dis = L.first(lambda r: r["state"] == "DISARMED", after=8.0)
-    if not land or not dis:
-        return False, f"không thấy LANDING / DISARMED (LANDING={bool(land)}, DISARMED={bool(dis)})"
-    t_land, t_dis = land["rel"] - 8.0, dis["rel"] - land["rel"]
-    tilt = max(tilt_true(r) for r in L.window(land["rel"], dis["rel"]))
-    # Hết hạn 0.3 s tính từ mẫu ToF tốt cuối cùng, mẫu này cũ tối đa 20 ms (50 Hz).
-    ok = t_land <= 0.32 and 4.99 <= t_dis <= 5.02 and tilt < 5.0 and "高度訊號遺失" in err and motors_off(dis)
-    return ok, (f"LANDING (hở vòng) sau {t_land:.3f} s (0.28..0.32), DISARMED sau {t_dis:.2f} s nữa (5), "
-                f"nghiêng ≤ {tilt:.1f}°, độ cao {h_true(land):.2f} → {h_true(dis):.2f} m")
+    h_max = max(h_true(r) for r in L.window(8.0, td["rel"]))
+    tilt = max(tilt_true(r) for r in L.window(8.0, td["rel"]))
+    t_alt = alt_m["rel"] - 8.0
+    t_armed = armed["rel"] - td["rel"] if armed else None
+    t_dis = dis["rel"] - armed["rel"] if armed and dis else None
+    ok = (t_alt <= 0.4 and h_max <= h_loss + 0.05 and v_td <= 1.5 and tilt < 10.0
+          and t_armed is not None and t_armed <= 1.5 and t_dis is not None and 4.9 <= t_dis <= 5.1
+          and motors_on_while_airborne(L, 8.0, td["rel"]) and motors_off(dis))
+    f = lambda x, u="s": f"{x:.2f} {u}" if x is not None else "không"
+    return ok, (f"ALT_MANUAL sau {t_alt:.2f} s (≤ 0.4), cao nhất {h_max:.2f} m (≤ {h_loss:.2f} + 0.05), chạm {v_td:.2f} m/s (≤ 1.5), "
+                f"ARMED sau chạm {f(t_armed)} (≤ 1.5), DISARMED sau ARMED {f(t_dis)} (5), nghiêng ≤ {tilt:.1f}° (≤ 10)")
+
+
+def check_blind_landing(L, err):
+    """AT4 / TC6b (TẠM, §15.4): mất ToF + tay cầm ở 8.0 s → BLIND_LANDING; không leo, chạm ≤ 1.5 m/s,
+    DISARMED sau chạm, motor không tắt khi còn cách sàn > 5 cm. Mất tay cầm tính sau 0.5 s (AT3) nên
+    BLIND_LANDING ≤ 0.55 s (0.3 s ToF → ALT_MANUAL, 0.5 s tay cầm → BLIND_LANDING)."""
+    blind = L.first(lambda r: r["state"] == "BLIND_LANDING", after=8.0)
+    if not blind:
+        return False, "không vào BLIND_LANDING sau khi mất ToF + tay cầm"
+    h_loss = h_true(L.first(lambda r: True, after=8.0))
+    td, v_td = touchdown_of(L, 8.0)
+    if td is None:
+        return False, f"vào BLIND_LANDING sau {blind['rel'] - 8.0:.2f} s nhưng không chạm đất"
+    dis = L.first(lambda r: r["state"] == "DISARMED", after=td["rel"] - 0.5)
+    h_max = max(h_true(r) for r in L.window(8.0, td["rel"]))
+    tilt = max(tilt_true(r) for r in L.window(8.0, td["rel"]))
+    t_blind = blind["rel"] - 8.0
+    t_dis = dis["rel"] - td["rel"] if dis else None
+    ok = (t_blind <= 0.55 and h_max <= h_loss + 0.05 and v_td <= 1.5 and dis is not None
+          and motors_on_while_airborne(L, 8.0, td["rel"]) and motors_off(dis) and tilt < 10.0)
+    t_dis_s = f"{t_dis:.2f} s" if t_dis is not None else "không"
+    return ok, (f"BLIND_LANDING sau {t_blind:.2f} s (≤ 0.55), từ {h_loss:.2f} m cao nhất {h_max:.2f} m (≤ +0.05), "
+                f"chạm {v_td:.2f} m/s (≤ 1.5), DISARMED sau chạm {t_dis_s}, nghiêng ≤ {tilt:.1f}° (< 10)")
 
 
 def check_step(L, err, key, sign):
@@ -176,6 +225,8 @@ def check_kill(L, err):
 
 
 def check_link_loss(L, err):
+    """TC5/TC6 (§15.4): LANDING có ToF sau 0.5 s; hạ ở landing_descent_m_s 0.4 (vz trung bình đoạn hạ
+    ∈ [−0.45, −0.3]); chạm ≤ 0.5 m/s; DISARMED vì chạm đất."""
     land = L.first(lambda r: r["state"] == "LANDING")
     dis = L.first(lambda r: r["state"] == "DISARMED", after=8.0)
     if not land or not dis:
@@ -184,10 +235,12 @@ def check_link_loss(L, err):
     tilt = max(tilt_true(r) for r in L.window(land["rel"], dis["rel"]))
     mid = L.window(land["rel"] + 0.8, land["rel"] + 1.3)
     vz = (h_true(mid[-1]) - h_true(mid[0])) / (mid[-1]["rel"] - mid[0]["rel"])
-    ok = (0.5 <= t_land <= 0.52 and abs(vz + 0.5) < 0.1 and h_true(dis) < 0.05 and "降落完成" in err
-          and tilt < 5.0 and motors_off(dis))
-    return ok, (f"LANDING sau {t_land:.3f} s (0.5), hạ {vz:.2f} m/s (−0.5 ±0.1), DISARMED vì chạm đất sau "
-                f"{t_dis:.2f} s, nghiêng ≤ {tilt:.1f}°, độ cao {h_true(land):.2f} → {h_true(dis):.3f} m")
+    td, v_td = touchdown_of(L, land["rel"])
+    ok = (0.5 <= t_land <= 0.52 and -0.45 <= vz <= -0.3 and td is not None and v_td <= 0.5 and h_true(dis) < 0.05
+          and "降落完成" in err and tilt < 5.0 and motors_off(dis))
+    v_td_s = f"{v_td:.2f}" if v_td is not None else "không chạm"
+    return ok, (f"LANDING sau {t_land:.3f} s (0.5), hạ {vz:.2f} m/s (−0.45..−0.3), chạm {v_td_s} m/s (≤ 0.5), "
+                f"DISARMED vì chạm đất sau {t_dis:.2f} s, nghiêng ≤ {tilt:.1f}°, độ cao {h_true(land):.2f} → {h_true(dis):.3f} m")
 
 
 def check_imu_loss(L, err):
@@ -230,6 +283,7 @@ CHECKS = {
     "land": check_land,
     "ceiling": check_ceiling,
     "range_loss": check_range_loss,
+    "blind_landing": check_blind_landing,  # TẠM (§21.2)
 }
 
 
@@ -247,7 +301,7 @@ def main():
             except Exception as e:  # log hỏng / thiếu dữ liệu
                 ok, detail = False, f"lỗi khi chấm: {e}"
         failed += not ok
-        print(f"{'PASS' if ok else 'FAIL'}  {name:<11} {detail}", flush=True)
+        print(f"{'PASS' if ok else 'FAIL'}  {name:<13} {detail}", flush=True)
     print(f"\n{len(names) - failed}/{len(names)} PASS  (log: {LOGS})")
     sys.exit(1 if failed else 0)
 

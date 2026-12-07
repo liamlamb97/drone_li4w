@@ -23,6 +23,7 @@ struct FakeImu : ImuSource {
   FakeClock& clock;
   bool drop = false;
   Vec3 gyro_bias;
+  double f_extra = 0;  // lực riêng đo thừa theo trục z thân (bias gia tốc kế), m/s²
   double stall_s = 0;  // một lần: chu kỳ kế tiếp chậm thêm chừng này
   explicit FakeImu(FakeClock& c) : clock(c) {}
   std::optional<ImuSample> wait_sample(double timeout_s) override {
@@ -32,7 +33,7 @@ struct FakeImu : ImuSource {
     }
     clock.t += 0.005 + stall_s;
     stall_s = 0;
-    return ImuSample{clock.t, gyro_bias, {0, 0, -kGravity}};
+    return ImuSample{clock.t, gyro_bias, {0, 0, -(kGravity + f_extra)}};
   }
 };
 
@@ -41,13 +42,14 @@ struct FakeRange : RangeSource {
   FakeClock& clock;
   Params& p;
   bool drop = false;
+  double h = 0;  // độ cao ToF báo (IMU giả vẫn đứng yên)
   double next = 0;
   FakeRange(FakeClock& c, Params& params) : clock(c), p(params) {}
   std::optional<RangeSample> poll() override {
     if (clock.t + 1e-9 < next) return std::nullopt;
     next = clock.t + 0.02;
     if (drop) return std::nullopt;
-    return RangeSample{clock.t, p.range_offset_m};
+    return RangeSample{clock.t, p.range_offset_m + h};
   }
 };
 
@@ -79,7 +81,7 @@ class Loop : public ::testing::Test {
   FakeRange range{clock, p};
   FakePilot pilot{p};
   FakeMotors motors;
-  FlightLoop loop{p, imu, range, pilot, motors, clock, FlightLoop::Options{/*bench=*/false}};
+  FlightLoop loop{p, imu, range, pilot, motors, clock, FlightLoop::Options{/*bench=*/false, /*hover_known_required=*/false}};
 
   void arm_gesture_and_wait_armed() {
     run(2.1);  // gyro chuẩn
@@ -145,6 +147,7 @@ TEST_F(Loop, ArmTakeOffAndKill) {
   ASSERT_EQ(loop.fsm().state(), FlightState::Armed) << loop.fsm().reason();
   for (double v : motors.last) EXPECT_EQ(v, p.idle_thrust);
 
+  run(p.vib_measure_s);  // cổng rung: đo σ_f ở ARMED trước khi cho bay (§19.7)
   pilot.row.ly = 1.0;  // cần trái lên: cất cánh, lệnh đi lên
   const CycleRecord r = run(1.0);
   EXPECT_EQ(r.state, FlightState::Flying);
@@ -162,6 +165,7 @@ TEST_F(Loop, ImuLossCutsMotors) {
   pilot.row.arm = true;
   run(1.1);
   pilot.row.arm = false;
+  run(p.vib_measure_s);  // cổng rung: đo σ_f ở ARMED trước khi cho bay (§19.7)
   pilot.row.ly = 1.0;
   run(1.0);
   ASSERT_EQ(loop.fsm().state(), FlightState::Flying);
@@ -172,14 +176,17 @@ TEST_F(Loop, ImuLossCutsMotors) {
   EXPECT_TRUE(all_zero(motors.last));
 }
 
-TEST_F(Loop, RangeLossInFlightLandsBlind) {
-  run(2.1);
-  pilot.row.arm = true;
-  run(1.1);
-  pilot.row.arm = false;
+// TẠM (§15.1, §21.2): mất ToF khi bay → ALT_MANUAL, ga = r·hover_ref, ToF có lại → FLYING.
+class AT4_Loop : public Loop {};
+
+TEST_F(AT4_Loop, RangeLossInFlightGoesAltManualAndBack) {
+  arm_gesture_and_wait_armed();
+  run(p.vib_measure_s);
   pilot.row.ly = 1.0;
   run(0.5);
   pilot.row.ly = 0.0;
+  range.h = 0.5;
+  run(1.0);
   ASSERT_EQ(loop.fsm().state(), FlightState::Flying);
 
   range.drop = true;
@@ -187,9 +194,30 @@ TEST_F(Loop, RangeLossInFlightLandsBlind) {
   CycleRecord r = run(0.27);
   EXPECT_EQ(r.state, FlightState::Flying);
   r = run(0.04);
-  EXPECT_EQ(r.state, FlightState::Landing);
-  EXPECT_TRUE(loop.fsm().landing_blind());
-  EXPECT_FALSE(all_zero(motors.last));  // vẫn giữ thăng bằng, hạ hở vòng
+  EXPECT_EQ(r.state, FlightState::AltManual);
+  r = run(0.5);
+  EXPECT_FALSE(all_zero(motors.last));  // vẫn giữ thăng bằng, ga tay chỉ hạ
+  EXPECT_LE(r.fb_r, p.manual_r_max);
+  EXPECT_NEAR(r.collective, clamp(r.fb_r * r.hover_ref, p.collective_min, p.collective_max), 1e-9);
+
+  range.drop = false;
+  r = run(p.tof_regain_s + 0.05);
+  EXPECT_EQ(r.state, FlightState::Flying);
+}
+
+// §17.2: f_bias đo lúc DISARMED đứng yên, trừ khỏi lực riêng ở mọi chỗ. Hover có ToF không đổi:
+// nếu không trừ, bộ ước lượng độ cao sẽ học bias ≈ f_extra; trừ rồi thì bias học ≈ 0.
+TEST_F(AT4_Loop, FBiasMeasuredOnGroundIsRemovedInFlight) {
+  imu.f_extra = 0.3;
+  arm_gesture_and_wait_armed();
+  run(p.vib_measure_s);
+  pilot.row.ly = 1.0;
+  run(0.5);
+  pilot.row.ly = 0.0;
+  range.h = 0.5;
+  const CycleRecord r = run(4.0);
+  ASSERT_EQ(r.state, FlightState::Flying) << reason_of(r);
+  EXPECT_LT(std::fabs(r.accel_bias_z), 0.05);
 }
 
 // ---- M4: ESC, STARTING, bench, loop_stall, NaN, ghi nhận cho log ----
@@ -247,6 +275,7 @@ TEST_F(TC8_Loop, RecordCarriesEscDetailReasonAndArmedFlag) {
 
 TEST_F(AT2_Loop, KillZeroThrustSameCycle) {
   arm_gesture_and_wait_armed();
+  run(p.vib_measure_s);  // cổng rung: đo σ_f ở ARMED trước khi cho bay (§19.7)
   pilot.row.ly = 1.0;
   run(0.5);
   ASSERT_EQ(loop.fsm().state(), FlightState::Flying);
@@ -270,6 +299,7 @@ TEST_F(AT5_Loop, EscFailureOnGroundFaults) {
 
 TEST_F(AT5_Loop, EscStallInFlightLandsKeepingBalance) {
   arm_gesture_and_wait_armed();
+  run(p.vib_measure_s);  // cổng rung: đo σ_f ở ARMED trước khi cho bay (§19.7)
   pilot.row.ly = 1.0;
   run(0.5);
   pilot.row.ly = 0.0;
@@ -291,6 +321,7 @@ TEST_F(AT6_Loop, LoopStallFaults) {
 
 TEST_F(AT6_Loop, NonFiniteCommandFaultsNextCycle) {
   arm_gesture_and_wait_armed();
+  run(p.vib_measure_s);  // cổng rung: đo σ_f ở ARMED trước khi cho bay (§19.7)
   pilot.row.ly = 1.0;
   run(0.5);
   ASSERT_EQ(loop.fsm().state(), FlightState::Flying);
@@ -324,6 +355,7 @@ class TC5_Loop : public Loop {};
 
 TEST_F(TC5_Loop, HoverLearnedAfterStillTimeAndResetOnGround) {
   arm_gesture_and_wait_armed();
+  run(p.vib_measure_s);  // cổng rung: đo σ_f ở ARMED trước khi cho bay (§19.7)
   pilot.row.ly = 1.0;
   run(0.5);
   pilot.row.ly = 0.0;
@@ -341,6 +373,7 @@ TEST_F(TC5_Loop, HoverLearnedAfterStillTimeAndResetOnGround) {
 
 TEST_F(TC5_Loop, MovingResetsHoverLearningTimer) {
   arm_gesture_and_wait_armed();
+  run(p.vib_measure_s);  // cổng rung: đo σ_f ở ARMED trước khi cho bay (§19.7)
   pilot.row.ly = 1.0;
   run(0.5);
   pilot.row.ly = 0.0;
@@ -361,18 +394,17 @@ TEST_F(TC5_Loop, HoverRefFedOnlyWhileFlying) {
   run(0.5);
   EXPECT_EQ(loop.altitude().hover_ref(), 0.0) << "ARMED: không nạp hover_ref";
 
+  run(p.vib_measure_s);  // cổng rung: đo σ_f ở ARMED trước khi cho bay (§19.7)
   pilot.row.ly = 1.0;
   run(0.5);
   pilot.row.ly = 0.0;
-  run(0.5);
+  range.h = 0.5;  // đã rời đất: hover_ref đo từ lực riêng (§16.1, §20.5)
+  run(1.0);
   ASSERT_EQ(loop.fsm().state(), FlightState::Flying);
   const double in_flight = loop.altitude().hover_ref();
   EXPECT_GT(in_flight, 0.0) << "FLYING: nạp hover_ref";
 
-  range.drop = true;  // mất ToF → LANDING mù
-  run(0.4);
-  ASSERT_EQ(loop.fsm().state(), FlightState::Landing);
-  const double entering = loop.altitude().hover_ref();
-  run(0.5);
-  EXPECT_EQ(loop.altitude().hover_ref(), entering) << "LANDING: hover_ref đứng yên";
+  pilot.row.kill = true;  // xuống đất: không nạp nữa
+  run(0.05);
+  EXPECT_EQ(loop.altitude().hover_ref(), 0.0) << "DISARMED: hover_ref xoá";
 }
