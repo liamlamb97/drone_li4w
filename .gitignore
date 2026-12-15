@@ -4,3 +4,24 @@ logs/
 __pycache__/
 firmware_backup/
 **/.obsidian/workspace*.json
+
+# Công cụ AI / cấu hình cá nhân (không đưa lên repo)
+.claude/
+.codex/
+CLAUDE.md
+CLAUDE.local.md
+AGENTS.md
+.ai-memory*
+.audit/
+todo.md
+.mcp.json
+
+# Bí mật, khóa, dữ liệu máy
+.env
+.env.*
+*.pem
+*.key
+id_*
+.ssh/
+backup/
+**/.obsidian/
